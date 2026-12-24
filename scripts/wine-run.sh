@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# -lt 2 ]]; then
-    printf 'Usage: %s highball|highball-dxmt|staging <wine argument> [...]\n' "$0" >&2
+    printf 'Usage: %s highball|highball-dxmt|staging|staging-ported <wine argument> [...]\n' "$0" >&2
     exit 64
 fi
 
@@ -31,6 +31,10 @@ case "$runtime" in
     staging)
         wine="${REVITMAC_STAGING_WINE:-$project/local/runtimes/Wine Staging.app/Contents/Resources/wine/bin/wine}"
         export WINEPREFIX="$project/local/prefixes/staging-11.23-2027"
+        ;;
+    staging-ported)
+        wine="$project/local/runtimes/Wine Staging RevitMac.app/Contents/Resources/wine/bin/wine"
+        export WINEPREFIX="$project/local/prefixes/staging-11.23-ported-2027"
         ;;
     *)
         printf 'Unknown Wine runtime: %s\n' "$runtime" >&2

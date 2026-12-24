@@ -68,3 +68,9 @@ WINEDEBUG=+wintrust ./scripts/wine-run.sh highball "$PWD/local/win-verify-trust.
 ```
 
 [Расшифровка ошибки MSIX](https://learn.microsoft.com/en-us/windows/msix/desktop/managing-your-msix-deployment-troubleshooting) · [Проверка P7X в Microsoft MSIX SDK](https://github.com/microsoft/msix-packaging/blob/master/src/msix/PAL/Signature/Win32/SignatureValidator.cpp) · [Обработчик Wine 11.23](https://github.com/wine-mirror/wine/blob/wine-11.23/dlls/wintrust/softpub.c)
+
+## Повторная проверка после переноса
+
+На macOS собраны и испытаны перенесённые `shdocvw` и RichEdit. Нативный обработчик принял обе синтетические схемы Autodesk и передал URI в выбранный префикс. Проверки выполнены без входа в аккаунт.
+
+В отдельном префиксе `staging-11.23-ported-2027` повторили установку официальной сборки `27.0.4.412`. ODIS вернул 4005 / `0x8BAD0042` для Geospatial Coordinate Systems и инициировал откат. Файл `Revit.exe` отсутствует. Итоговая локальная сборка с перенесёнными библиотеками прошла пробы URL и RichEdit. Проба P7X по-прежнему фиксирует неподдерживаемый `WTD_CHOICE_BLOB`. [Сводка по переносу и сборке](wine-port.md)

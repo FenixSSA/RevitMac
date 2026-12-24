@@ -3,6 +3,7 @@
 Эксперимент по запуску Autodesk Revit на Apple Silicon через Wine. Цель первой сборки — Revit 2027 с учётной записью Autodesk, редактированием модели и рабочим окном 3D. Подключение к существующему Revit Server проверяется отдельно после локальной модели.
 
 - [Исследование и источники](docs/research.md)
+- [Перенос Wine на macOS и обработчик входа](docs/wine-port.md)
 - [Журнал проверок](docs/results.md)
 - [Этапы и критерии приёмки](docs/superpowers/plans/2026-12-24-revit-wine.md)
 
