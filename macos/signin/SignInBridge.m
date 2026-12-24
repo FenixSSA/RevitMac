@@ -55,9 +55,25 @@ static BOOL forwardCallback(NSString *url)
     if (runtime == nil || prefixes[runtime] == nil)
         return NO;
 
+    NSString *prefixName = prefixes[runtime];
+    if ([runtime isEqualToString:@"revitmac-native"]) {
+        id configuredPrefix = [bundle objectForInfoDictionaryKey:@"RevitMacWinePrefix"];
+        if (configuredPrefix != nil) {
+            if (![configuredPrefix isKindOfClass:NSString.class])
+                return NO;
+            NSString *name = configuredPrefix;
+            NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:
+                @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"];
+            if (name.length == 0 || [name isEqualToString:@"."] || [name isEqualToString:@".."]
+                || [name rangeOfCharacterFromSet:allowed.invertedSet].location != NSNotFound)
+                return NO;
+            prefixName = name;
+        }
+    }
+
     NSURL *project = bundle.bundleURL.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent;
     NSString *prefixesDirectory = [project.path stringByAppendingPathComponent:@"local/prefixes"];
-    NSString *program = identityManager([prefixesDirectory stringByAppendingPathComponent:prefixes[runtime]]);
+    NSString *program = identityManager([prefixesDirectory stringByAppendingPathComponent:prefixName]);
     NSURL *runner = [project URLByAppendingPathComponent:@"scripts/wine-run.sh"];
     if (program == nil || ![NSFileManager.defaultManager isExecutableFileAtPath:runner.path])
         return NO;
@@ -73,6 +89,9 @@ static BOOL forwardCallback(NSString *url)
         [NSProcessInfo.processInfo.environment mutableCopy];
     environment[@"WINEDEBUG"] = @"-all";
     [environment removeObjectForKey:@"REVITMAC_STAGING_WINE"];
+    [environment removeObjectForKey:@"REVITMAC_NATIVE_PREFIX"];
+    if ([runtime isEqualToString:@"revitmac-native"])
+        environment[@"REVITMAC_NATIVE_PREFIX"] = prefixName;
     process.environment = environment;
     return [process launchAndReturnError:nil];
 }

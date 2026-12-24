@@ -131,3 +131,17 @@ SHA-256 подпись Microsoft и отметка времени установ
 Исходный Microsoft CLR принял подпись `System.Management.Automation.dll`. Контрольное изменение одного байта в копии файла было отклонено с `0x8013141A`. Девять исходных сборок из WMF 5.1 прошли принудительную проверку strong name и штатную регистрацию через Microsoft Fusion. Оригинальные загрузчики `mscoree.dll` из опубликованного Microsoft .NET Framework 4 прошли проверку Authenticode вместе с отметками времени.
 
 Управляемая проба в Microsoft .NET Framework показала CLR `4.0.30319.42000`, Windows PowerShell `5.1.14409.1005` и `System.Security.AccessControl.DirectorySecurity` от `Get-Acl`. Код выхода 0. Так подтверждена работа PowerShell внутри процесса .NET, необходимая действиям Autodesk. [Команды и состав компонентов](powershell.md)
+
+
+### Полная установка и первый запуск на русском
+
+Повторный `Setup.exe -q --noupdate` стартовал в профиле Windows 11 с локалью `ru-RU`. ODIS установил основной Revit, русские библиотеки `RCLERUS` и оба пакета, в которых запускаются `Revit_DictionaryPermissions.exe` и `Revit2027_SamplesAttributes.exe`. Эти пакеты получили `INSTALLED`. Bootstrap завершился с кодом 0. После него сохранились `Revit.exe`, каталог `ru-RU` и 96 шаблонов `.rft` в русской папке семейных шаблонов.
+
+Autodesk Desktop Licensing Service был в состоянии `RUNNING`. Штатный `AdskLicensingInstHelper.exe list` вернул зарегистрированный продукт `RVT`, ключ продукта `829S1`, версию регистрации `2027.0.0.F`. Запуск `Revit.exe /language RUS` записал `Actual language code=RUS` и `License initialization complete`, затем дошёл до `manage licensing` и поднял Identity Manager и WebView2. Вход владельца аккаунта пока не подтверждён.
+
+
+Первое окно управления лицензией в WebView2 103.0.1264.77 открылось пустым на macOS. В журнале Revit после `License initialization complete` последней записью остаётся `manage licensing`. После запуска с программной отрисовкой параметры `--disable-gpu`, `--disable-gpu-compositing`, `--disable-direct-composition` и `--disable-software-rasterizer` дошли до процесса WebView2. В этом прогоне ошибка `GL_INVALID_FRAMEBUFFER_OPERATION` отсутствовала, окно по-прежнему было пустым. [Параметры WebView2 для диагностики](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/webview-features-flags)
+
+Мост Autodesk собран для `wine-11.23-winps`. Синтетическая ссылка `adskidmgr:` дошла до тестового получателя в указанной бутылке без изменений. Проверка только маршрутизации URI завершена. Сеанс Autodesk из Revit ещё не подтверждён.
+
+Первичный архив скачан с серверов Autodesk. Системный журнал macOS показывает подключение Happ перед зафиксированным интервалом загрузки частей. При повторной проверке HTTPS серверы официальных загрузок Autodesk и Microsoft маршрутизировались через интерфейс VPN. Повторный Setup запускался из ранее распакованного архива с `--noupdate`. Сеть для входа Autodesk проверяется отдельно от установки.

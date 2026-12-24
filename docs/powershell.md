@@ -27,3 +27,17 @@ x86_64-w64-mingw32-clang -std=c11 -Wall -Wextra -Werror -municode \
 ```
 
 Для проверки скомпилируйте `probes/powershell-host.cs` установленным `csc.exe`. Укажите ссылки на `mscorlib.dll`, `System.dll`, `System.Core.dll` и исходный `System.Management.Automation.dll`. Проба вызывает PowerShell так же, как это делает управляемое действие установщика. Критерий проверки — версия `5.1.14409.1005`, результат `System.Security.AccessControl.DirectorySecurity` от `Get-Acl` и код 0.
+
+
+## Запустить установку на русском
+
+В тестовой бутылке выставлены `LocaleName=ru-RU` и `Locale=00000419` в `HKCU\Control Panel\International`. Среда Wine запущена с `LC_ALL=ru_RU.UTF-8`. ODIS подтвердил `OS-Locale : ru-RU`. Запуск из локальной поставки оставляет на месте все языковые пакеты по умолчанию.
+
+```bash
+export REVITMAC_NATIVE_PREFIX=wine-11.23-winps
+export LC_ALL=ru_RU.UTF-8
+./scripts/install-revit-2027.sh revitmac-native local/media/revit-2027 --noupdate
+./scripts/wine-run.sh revitmac-native 'C:\Program Files\Autodesk\Revit 2027\Revit.exe' /language RUS
+```
+
+Для возврата из браузера в эту бутылку соберите обработчик входа с тем же `REVITMAC_NATIVE_PREFIX`. Он передаёт исходный URI запущенному из неё Autodesk Identity Manager. [Обработчик входа](wine-port.md)
