@@ -82,3 +82,13 @@ WINEDEBUG=+wintrust ./scripts/wine-run.sh highball "$PWD/local/win-verify-trust.
 В двух новых префиксах ODIS принял P7X и установил Geospatial Coordinate Systems. Установщик дошёл до применения реестра Autodesk Material Library 5 и Base Resolution Image Library 5. Оба пакета остановились с `4000`, поскольку `RegLoadAppKeyW` вернул недействительный дескриптор. По трассе ODIS открывает двоичный `Registry.dat` с доступом `KEY_READ (0x20019)`, параметрами 0 и зарезервированным аргументом 0. Следом `WriteAdIXRegistry` получил `0x80070006` при работе с корнем дерева. Модули Autodesk Shared Components также вернули ошибку 18 в первом прогоне. ODIS выполнил откат, `Revit.exe` после него отсутствовал. [Контракт RegLoadAppKeyW](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regloadappkeyw)
 
 Проба `--odis-p7x` приняла все 47 уникальных P7X из официального дистрибутива `27.0.4.412` на каждой архитектуре, i686 и x86_64. На обеих архитектурах контроль с изменённой подписью отметки времени вернул `0x80096005`, с неверным заголовком `0x800B0003`, с изменённым подписанным содержимым `0x80096010`.
+
+## Двоичный реестр ADIX и запуск Autodesk Licensing
+
+В нативной сборке Wine 11.23 проба совпала с отдельным чтением hivex. В `Registry.dat` Autodesk Material Library обнаружено 6 ключей и 5 значений. В RealDWG — 2825 ключей и 4247 значений. Открытие корня на запись отклонено. Повреждённый hive вернул 1009, отсутствующий файл — 2.
+
+Инициализация `SysWOW64` штатной секцией `Wow64Install` того же билда восстановила запуск 32-битных программ. После перехода SCM в сессию 0 повторный bootstrap сначала создавал несколько `services.exe`, которые использовали общий номер управляющего канала `ServiceCurrent`. Перенос регистрации глобального события готовности до создания процесса оставил один диспетчер в префиксе. [Сборка нативного Wine](native-wine.md)
+
+После перезапуска префикса исходный `AdskLicensingService.exe` версии 16.1.0.14849 запустился дочерним процессом SCM. Два запроса `sc.exe query AdskLicensingService` вернули `STATE 4 RUNNING`. `AdskLicensingInstHelper.exe list` завершился с кодом 0 и вернул пустой список продуктов до завершения установки Revit. [Проверка состояния Autodesk Desktop Licensing Service](https://www.autodesk.com/support/technical/article/caas/sfdcarticles/sfdcarticles/How-to-check-the-status-of-Autodesk-Desktop-Licensing-Service.html)
+
+В следующем запуске официального установщика с `--noupdate` ODIS сообщил успешную установку Autodesk Material Library 5, Base Resolution Image Library 5 и Autodesk Shared Components. Эти компоненты прерывали предыдущий прогон.

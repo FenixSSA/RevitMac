@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
-if [[ $# -ne 2 ]]; then
-    printf 'Usage: %s staging|staging-ported|staging-p7x|highball <extracted Autodesk media directory>\n' "$0" >&2
+if [[ $# -lt 2 || $# -gt 3 || ( $# -eq 3 && "$3" != --noupdate ) ]]; then
+    printf 'Usage: %s staging|staging-ported|staging-p7x|revitmac-native|highball <extracted Autodesk media directory> [--noupdate]\n' "$0" >&2
     exit 64
 fi
 
@@ -18,4 +18,6 @@ fi
 windows_media="Z:${media//\//\\}"
 export WINEPATH="$windows_media\\ODIS\\odis.bs.wx;$windows_media\\ODIS\\odis.bs.win"
 cd "$media"
-exec "$project/scripts/wine-run.sh" "$runtime" "$media/Setup.exe" -q
+flags=(-q)
+if [[ $# -eq 3 ]]; then flags+=("$3"); fi
+exec "$project/scripts/wine-run.sh" "$runtime" "$media/Setup.exe" "${flags[@]}"

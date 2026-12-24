@@ -1,0 +1,750 @@
+diff --git a/dlls/kernelbase/registry.c b/dlls/kernelbase/registry.c
+index 6393cfd..f244821 100644
+--- a/dlls/kernelbase/registry.c
++++ b/dlls/kernelbase/registry.c
+@@ -3212,13 +3212,14 @@ cleanup:
+  */
+ LSTATUS WINAPI RegLoadAppKeyA(const char *file, HKEY *result, REGSAM sam, DWORD options, DWORD reserved)
+ {
+-    FIXME("%s %p %lu %lu %lu: stub\n", wine_dbgstr_a(file), result, sam, options, reserved);
++    WCHAR *filename;
++    LSTATUS status;
+ 
+-    if (!file || reserved)
+-        return ERROR_INVALID_PARAMETER;
+-
+-    *result = (HKEY)0xdeadbeef;
+-    return ERROR_SUCCESS;
++    if (!file || !result || reserved) return ERROR_INVALID_PARAMETER;
++    if (!(filename = file_name_AtoW( file, TRUE ))) return GetLastError();
++    status = RegLoadAppKeyW( filename, result, sam, options, reserved );
++    HeapFree( GetProcessHeap(), 0, filename );
++    return status;
+ }
+ 
+ /******************************************************************************
+@@ -3227,13 +3228,21 @@ LSTATUS WINAPI RegLoadAppKeyA(const char *file, HKEY *result, REGSAM sam, DWORD
+  */
+ LSTATUS WINAPI RegLoadAppKeyW(const WCHAR *file, HKEY *result, REGSAM sam, DWORD options, DWORD reserved)
+ {
+-    FIXME("%s %p %lu %lu %lu: stub\n", wine_dbgstr_w(file), result, sam, options, reserved);
++    OBJECT_ATTRIBUTES attr;
++    UNICODE_STRING name;
++    NTSTATUS status;
+ 
+-    if (!file || reserved)
+-        return ERROR_INVALID_PARAMETER;
++    TRACE( "%s %p %lx %lx %lx\n", wine_dbgstr_w(file), result, sam, options, reserved );
+ 
+-    *result = (HKEY)0xdeadbeef;
+-    return ERROR_SUCCESS;
++    if (!file || !result || reserved || (options & ~REG_PROCESS_APPKEY)) return ERROR_INVALID_PARAMETER;
++    *result = NULL;
++    if (options) return ERROR_NOT_SUPPORTED;
++    status = RtlDosPathNameToNtPathName_U_WithStatus( file, &name, NULL, NULL );
++    if (status) return RtlNtStatusToDosError( status );
++    InitializeObjectAttributes( &attr, &name, OBJ_CASE_INSENSITIVE, 0, NULL );
++    status = NtLoadKeyEx( NULL, &attr, REG_APP_HIVE, 0, 0, sam, (HANDLE *)result, NULL );
++    RtlFreeUnicodeString( &name );
++    return RtlNtStatusToDosError( status );
+ }
+ 
+ 
+diff --git a/dlls/ntdll/unix/registry.c b/dlls/ntdll/unix/registry.c
+index 9f45f73..7422ed9 100644
+--- a/dlls/ntdll/unix/registry.c
++++ b/dlls/ntdll/unix/registry.c
+@@ -725,6 +725,27 @@ NTSTATUS WINAPI NtLoadKeyEx( const OBJECT_ATTRIBUTES *attr, OBJECT_ATTRIBUTES *f
+     TRACE( "(%p,%p,0x%x,%p,%p,0x%x,%p,%p)\n",
+            attr, file, flags, trustkey, event, access, roothandle, iostatus );
+ 
++    if (flags & REG_APP_HIVE)
++    {
++        IO_STATUS_BLOCK io;
++
++        if (flags != REG_APP_HIVE || attr || trustkey || event || !roothandle || iostatus)
++            return STATUS_NOT_SUPPORTED;
++        *roothandle = NULL;
++        if ((ret = NtOpenFile( &key, FILE_READ_DATA | SYNCHRONIZE, file, &io, FILE_SHARE_READ,
++                               FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT ))) return ret;
++        SERVER_START_REQ( load_private_registry )
++        {
++            req->file = wine_server_obj_handle( key );
++            req->access = access;
++            ret = wine_server_call( req );
++            if (!ret) *roothandle = wine_server_ptr_handle( reply->hkey );
++        }
++        SERVER_END_REQ;
++        NtClose( key );
++        return ret;
++    }
++
+     if (flags) FIXME( "flags %x not handled\n", flags );
+     if (trustkey) FIXME("trustkey parameter not supported\n");
+     if (event) FIXME("event parameter not supported\n");
+diff --git a/dlls/ntdll/unix/security.c b/dlls/ntdll/unix/security.c
+index c3ad605..bc9d8b5 100644
+--- a/dlls/ntdll/unix/security.c
++++ b/dlls/ntdll/unix/security.c
+@@ -725,8 +725,13 @@ NTSTATUS WINAPI NtSetInformationToken( HANDLE token, TOKEN_INFORMATION_CLASS cla
+             ret = STATUS_ACCESS_VIOLATION;
+             break;
+         }
+-        FIXME("TokenSessionId stub!\n");
+-        ret = STATUS_SUCCESS;
++        SERVER_START_REQ( set_token_session_id )
++        {
++            req->handle = wine_server_obj_handle( token );
++            req->session_id = *(DWORD *)info;
++            ret = wine_server_call( req );
++        }
++        SERVER_END_REQ;
+         break;
+ 
+     case TokenIntegrityLevel:
+diff --git a/include/wine/server_protocol.h b/include/wine/server_protocol.h
+index 076f494..f155486 100644
+--- a/include/wine/server_protocol.h
++++ b/include/wine/server_protocol.h
+@@ -6285,6 +6285,36 @@ struct alpc_create_port_reply
+ };
+ 
+ 
++
++struct set_token_session_id_request
++{
++    struct request_header __header;
++    obj_handle_t handle;
++    unsigned int session_id;
++    char __pad_20[4];
++};
++struct set_token_session_id_reply
++{
++    struct reply_header __header;
++};
++
++
++
++struct load_private_registry_request
++{
++    struct request_header __header;
++    obj_handle_t file;
++    unsigned int access;
++    char __pad_20[4];
++};
++struct load_private_registry_reply
++{
++    struct reply_header __header;
++    obj_handle_t hkey;
++    char __pad_12[4];
++};
++
++
+ enum request
+ {
+     REQ_new_process,
+@@ -6595,6 +6625,8 @@ enum request
+     REQ_d3dkmt_sync_wait,
+     REQ_d3dkmt_sync_signal,
+     REQ_alpc_create_port,
++    REQ_set_token_session_id,
++    REQ_load_private_registry,
+     REQ_NB_REQUESTS
+ };
+ 
+@@ -6910,6 +6942,8 @@ union generic_request
+     struct d3dkmt_sync_wait_request d3dkmt_sync_wait_request;
+     struct d3dkmt_sync_signal_request d3dkmt_sync_signal_request;
+     struct alpc_create_port_request alpc_create_port_request;
++    struct set_token_session_id_request set_token_session_id_request;
++    struct load_private_registry_request load_private_registry_request;
+ };
+ union generic_reply
+ {
+@@ -7223,8 +7257,10 @@ union generic_reply
+     struct d3dkmt_sync_wait_reply d3dkmt_sync_wait_reply;
+     struct d3dkmt_sync_signal_reply d3dkmt_sync_signal_reply;
+     struct alpc_create_port_reply alpc_create_port_reply;
++    struct set_token_session_id_reply set_token_session_id_reply;
++    struct load_private_registry_reply load_private_registry_reply;
+ };
+ 
+-#define SERVER_PROTOCOL_VERSION 988
++#define SERVER_PROTOCOL_VERSION 990
+ 
+ #endif /* __WINE_WINE_SERVER_PROTOCOL_H */
+diff --git a/include/wine/svcctl.idl b/include/wine/svcctl.idl
+index 74b939d..ddf0e5e 100644
+--- a/include/wine/svcctl.idl
++++ b/include/wine/svcctl.idl
+@@ -35,7 +35,7 @@ cpp_quote("#define SVCCTL_ENDPOINT {'\\\\','p','i','p','e','\\\\','s','v','c','c
+ cpp_quote("#define SVCCTL_ENDPOINTA \"\\\\pipe\\\\svcctl\"")
+ 
+ /* Not the Windows event name - if needed the true one can be found in Inside Windows */
+-cpp_quote("#define SVCCTL_STARTED_EVENT {'_','_','w','i','n','e','_','S','v','c','c','t','l','S','t','a','r','t','e','d',0}")
++cpp_quote("#define SVCCTL_STARTED_EVENT L\"Global\\\\__wine_SvcctlStarted\"")
+ 
+ /* Service startup protocol over control pipe - not compatible with Windows */
+ cpp_quote("#define SERVICE_PROTOCOL_MAGIC 0x57494e45")
+diff --git a/programs/wineboot/wineboot.c b/programs/wineboot/wineboot.c
+index 65b402e..bef142c 100644
+--- a/programs/wineboot/wineboot.c
++++ b/programs/wineboot/wineboot.c
+@@ -1465,7 +1465,7 @@ static int ProcessWindowsFileProtection(void)
+     return 1;
+ }
+ 
+-static BOOL create_native_process( const WCHAR *app, WCHAR *cmdline, BOOL inherit, DWORD flags,
++static BOOL create_native_process( HANDLE token, const WCHAR *app, WCHAR *cmdline, BOOL inherit, DWORD flags,
+                                    const WCHAR *curdir, PROCESS_INFORMATION *info )
+ {
+     struct _PROC_THREAD_ATTRIBUTE_LIST *list;
+@@ -1478,8 +1478,8 @@ static BOOL create_native_process( const WCHAR *app, WCHAR *cmdline, BOOL inheri
+     InitializeProcThreadAttributeList( list, 1, 0, &size );
+     UpdateProcThreadAttribute( list, 0, PROC_THREAD_ATTRIBUTE_MACHINE_TYPE,
+                                &machine, sizeof(machine), NULL, NULL );
+-    ret = CreateProcessW( app, cmdline, NULL, NULL, inherit,
+-                          EXTENDED_STARTUPINFO_PRESENT | flags, NULL, curdir, &si.StartupInfo, info );
++    ret = CreateProcessAsUserW( token, app, cmdline, NULL, NULL, inherit,
++                                EXTENDED_STARTUPINFO_PRESENT | flags, NULL, curdir, &si.StartupInfo, info );
+     free( list );
+     return ret;
+ }
+@@ -1488,17 +1488,63 @@ static BOOL start_services_process(void)
+ {
+     static const WCHAR svcctl_started_event[] = SVCCTL_STARTED_EVENT;
+     PROCESS_INFORMATION pi;
+-    HANDLE wait_handles[2];
++    HANDLE process_token, service_token, wait_handles[2];
++    BOOLEAN previous_privilege;
++    DWORD session_id = 0;
++    NTSTATUS status;
++    BOOL started;
++
++    /* Register the prefix-wide readiness event before starting the SCM.
++     * Other bootstraps can run while a service is starting. */
++    wait_handles[0] = CreateEventW( NULL, TRUE, FALSE, svcctl_started_event );
++    if (!wait_handles[0]) return FALSE;
++    if (GetLastError() == ERROR_ALREADY_EXISTS)
++    {
++        CloseHandle( wait_handles[0] );
++        return TRUE;
++    }
++
++    if (!OpenProcessToken( GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY, &process_token ))
++    {
++        WINE_ERR( "Couldn't open the wineboot token: error %lu\n", GetLastError() );
++        CloseHandle( wait_handles[0] );
++        return FALSE;
++    }
++    started = DuplicateTokenEx( process_token, TOKEN_ASSIGN_PRIMARY | TOKEN_QUERY | TOKEN_DUPLICATE |
++                               TOKEN_ADJUST_SESSIONID, NULL, SecurityImpersonation, TokenPrimary, &service_token );
++    CloseHandle( process_token );
++    if (!started)
++    {
++        WINE_ERR( "Couldn't duplicate the wineboot token: error %lu\n", GetLastError() );
++        CloseHandle( wait_handles[0] );
++        return FALSE;
++    }
++
++    status = RtlAdjustPrivilege( SE_TCB_PRIVILEGE, TRUE, FALSE, &previous_privilege );
++    if (!status)
++    {
++        status = NtSetInformationToken( service_token, TokenSessionId, &session_id, sizeof(session_id) );
++        RtlAdjustPrivilege( SE_TCB_PRIVILEGE, previous_privilege, FALSE, &previous_privilege );
++    }
++    if (status)
++    {
++        WINE_ERR( "Couldn't select session 0 for services.exe: status %#lx\n", status );
++        CloseHandle( service_token );
++        CloseHandle( wait_handles[0] );
++        return FALSE;
++    }
+ 
+-    if (!create_native_process( L"C:\\windows\\system32\\services.exe", NULL,
+-                                TRUE, DETACHED_PROCESS, L"C:\\windows\\system32", &pi))
++    started = create_native_process( service_token, L"C:\\windows\\system32\\services.exe", NULL,
++                                    FALSE, DETACHED_PROCESS, L"C:\\windows\\system32", &pi );
++    CloseHandle( service_token );
++    if (!started)
+     {
+         WINE_ERR("Couldn't start services.exe: error %lu\n", GetLastError());
++        CloseHandle( wait_handles[0] );
+         return FALSE;
+     }
+     CloseHandle(pi.hThread);
+ 
+-    wait_handles[0] = CreateEventW(NULL, TRUE, FALSE, svcctl_started_event);
+     wait_handles[1] = pi.hProcess;
+ 
+     /* wait for the event to become available or the process to exit */
+@@ -1594,7 +1640,7 @@ static HANDLE start_rundll32( const WCHAR *inf_path, const WCHAR *install, WORD
+     swprintf( buffer, len, L"%s setupapi,InstallHinfSection %s 128 %s", app, install, inf_path );
+ 
+     if (machine == IMAGE_FILE_MACHINE_TARGET_HOST)
+-        ret = create_native_process( app, buffer, FALSE, 0, NULL, &pi );
++        ret = create_native_process( NULL, app, buffer, FALSE, 0, NULL, &pi );
+     else
+         ret = CreateProcessW( app, buffer, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi );
+ 
+@@ -1879,7 +1925,7 @@ int __cdecl main( int argc, char *argv[] )
+         wcscat( filename, L"\\wineboot.exe" );
+ 
+         Wow64DisableWow64FsRedirection( &redir );
+-        if (create_native_process( filename, GetCommandLineW(), FALSE, 0, NULL, &pi ))
++        if (create_native_process( NULL, filename, GetCommandLineW(), FALSE, 0, NULL, &pi ))
+         {
+             WINE_TRACE( "restarting %s\n", wine_dbgstr_w(filename) );
+             WaitForSingleObject( pi.hProcess, INFINITE );
+diff --git a/server/protocol.def b/server/protocol.def
+index 21727a9..b31f9ed 100644
+--- a/server/protocol.def
++++ b/server/protocol.def
+@@ -4383,3 +4383,20 @@ struct fd_desc
+ @REPLY
+     obj_handle_t        handle;         /* handle to the ALPC port */
+ @END
++
++
++/* Set the session of an access token. */
++@REQ(set_token_session_id)
++    obj_handle_t handle;
++    unsigned int session_id;
++@REPLY
++@END
++
++
++/* Load a private read-only application registry hive. */
++@REQ(load_private_registry)
++    obj_handle_t file;
++    unsigned int access;
++@REPLY
++    obj_handle_t hkey;
++@END
+diff --git a/server/registry.c b/server/registry.c
+index e71d023..ce7022f 100644
+--- a/server/registry.c
++++ b/server/registry.c
+@@ -24,6 +24,12 @@
+ 
+ #include "config.h"
+ 
++#ifdef HAVE_HIVEX
++#include <hivex.h>
++#include <iconv.h>
++#include <sys/mman.h>
++#endif
++
+ #include <assert.h>
+ #include <ctype.h>
+ #include <errno.h>
+@@ -101,6 +107,7 @@ struct key
+ #define KEY_DIRTY    0x0004  /* key has been modified */
+ #define KEY_SYMLINK  0x0008  /* key is a symbolic link */
+ #define KEY_WOWSHARE 0x0010  /* key is a Wow64 shared key (used for Software\Classes) */
++#define KEY_APP_HIVE 0x0040  /* detached read-only application hive */
+ #define KEY_PREDEF   0x0020  /* key is marked as predefined */
+ 
+ #define OBJ_KEY_WOW64 0x100000 /* magic flag added to attributes for WoW64 redirection */
+@@ -209,7 +216,7 @@ static inline int is_wow6432node( const WCHAR *name, unsigned int len )
+ 
+ static inline struct key *get_parent( const struct key *key )
+ {
+-    struct object *parent = key->obj.name->parent;
++    struct object *parent = key->obj.name ? key->obj.name->parent : NULL;
+ 
+     if (!parent || parent->ops != &key_ops) return NULL;
+     return (struct key *)parent;
+@@ -232,7 +239,7 @@ static void dump_path( const struct key *key, const struct key *base, FILE *f )
+         dump_path( get_parent( key ), base, f );
+         fprintf( f, "\\\\" );
+     }
+-    dump_strW( key->obj.name->name, key->obj.name->len, f, "[]" );
++    if (key->obj.name) dump_strW( key->obj.name->name, key->obj.name->len, f, "[]" );
+ }
+ 
+ /* dump a value to a text file */
+@@ -409,6 +416,7 @@ static bool key_init( struct object *obj, const void *init_data )
+     if ((key->classlen = (data->classlen / sizeof(WCHAR)) * sizeof(WCHAR)) &&
+         !(key->class = memdup( data->class, key->classlen ))) return false;
+ 
++    if (parent && parent->flags & KEY_APP_HIVE) key->flags |= KEY_APP_HIVE;
+     if (data->options & REG_OPTION_CREATE_LINK) key->flags |= KEY_SYMLINK;
+     if (data->options & REG_OPTION_VOLATILE) key->flags |= KEY_VOLATILE;
+     else if (parent && parent->flags & KEY_VOLATILE)
+@@ -641,7 +649,7 @@ static int key_link_name( struct object *obj, struct object_name *name, struct o
+     for (i = ++parent_key->last_subkey; i > index; i--)
+         parent_key->subkeys[i] = parent_key->subkeys[i - 1];
+     parent_key->subkeys[index] = (struct key *)grab_object( key );
+-    if (is_wow6432node( name->name, name->len ) &&
++    if (!(parent_key->flags & KEY_APP_HIVE) && is_wow6432node( name->name, name->len ) &&
+         !is_wow6432node( parent_key->obj.name->name, parent_key->obj.name->len ))
+         parent_key->wow6432node = key;
+     name->parent = parent;
+@@ -806,7 +814,7 @@ static struct key *get_wow6432node( struct key *key )
+ /* get the real parent key, taking wow6432node into account */
+ static struct object *get_wow6432_parent( struct key *parent, unsigned int access, struct unicode_str name )
+ {
+-    if (parent && !(access & KEY_WOW64_64KEY) && !is_wow6432node( name.str, name.len ))
++    if (parent && !(parent->flags & KEY_APP_HIVE) && !(access & KEY_WOW64_64KEY) && !is_wow6432node( name.str, name.len ))
+     {
+         struct key *key = get_wow6432node( parent );
+         if (key && ((access & KEY_WOW64_32KEY) || (key->flags & KEY_WOWSHARE))) return &key->obj;
+@@ -869,7 +877,7 @@ static void enum_key( struct key *key, int index, int info_class, struct enum_ke
+         key = key->subkeys[index];
+     }
+ 
+-    namelen = key->obj.name->len;
++    namelen = key->obj.name ? key->obj.name->len : 0;
+     classlen = key->classlen;
+ 
+     switch(info_class)
+@@ -922,7 +930,7 @@ static void enum_key( struct key *key, int index, int info_class, struct enum_ke
+         if (len > namelen)
+         {
+             reply->namelen = namelen;
+-            data = mem_append( data, key->obj.name->name, namelen );
++            if (namelen) data = mem_append( data, key->obj.name->name, namelen );
+             memcpy( data, key->class, len - namelen );
+         }
+         else if (info_class == KeyNameInformation)
+@@ -1748,6 +1756,170 @@ static void load_registry( struct key *key, obj_handle_t handle )
+     }
+ }
+ 
++#ifdef HAVE_HIVEX
++#define APP_HIVE_MAX_FILE_SIZE (16 * 1024 * 1024)
++#define APP_HIVE_MAX_DEPTH 64
++
++struct app_hive_reader
++{
++    hive_h *hive;
++    iconv_t converter;
++    size_t remaining;
++};
++
++static int app_hive_name( struct app_hive_reader *reader, char *source, size_t count, WCHAR *buffer,
++                          size_t capacity, struct unicode_str *name )
++{
++    char *dest = (char *)buffer;
++    size_t available = capacity * sizeof(*buffer);
++
++    if (!source || count != strlen( source ) || count > capacity * 4 ||
++        iconv( reader->converter, &source, &count, &dest, &available ) == (size_t)-1 || count)
++        return 0;
++    name->str = buffer;
++    name->len = dest - (char *)buffer;
++    return 1;
++}
++
++static int app_hive_values( struct app_hive_reader *reader, struct key *key, hive_node_h node )
++{
++    hive_value_h *values = hivex_node_values( reader->hive, node );
++    unsigned int i;
++    int result = 1;
++
++    if (!values) return 0;
++    for (i = 0; values[i]; ++i)
++    {
++        WCHAR buffer[MAX_VALUE_LEN];
++        struct unicode_str name;
++        char *source, *value;
++        hive_type type;
++        size_t len;
++
++        if (!reader->remaining) { result = 0; break; }
++        --reader->remaining;
++        source = hivex_value_key( reader->hive, values[i] );
++        value = hivex_value_value( reader->hive, values[i], &type, &len );
++        result = value && len <= APP_HIVE_MAX_FILE_SIZE && app_hive_name( reader, source,
++                 hivex_value_key_len( reader->hive, values[i] ), buffer, ARRAY_SIZE(buffer), &name );
++        if (result)
++        {
++            set_value( key, name, type, value, len );
++            result = !get_error();
++        }
++        free( source );
++        free( value );
++        if (!result) break;
++    }
++    free( values );
++    return result;
++}
++
++static int app_hive_tree( struct app_hive_reader *reader, struct key *key, hive_node_h node, unsigned int depth )
++{
++    hive_node_h *nodes;
++    unsigned int i;
++    int result = 1;
++
++    if (depth >= APP_HIVE_MAX_DEPTH || !app_hive_values( reader, key, node ) ||
++        !(nodes = hivex_node_children( reader->hive, node ))) return 0;
++    for (i = 0; nodes[i]; ++i)
++    {
++        WCHAR buffer[MAX_NAME_LEN];
++        char *source = hivex_node_name( reader->hive, nodes[i] );
++        struct key_init_data data = { .options = REG_OPTION_VOLATILE, .modif = current_time };
++        struct object_params params = { .ops = &key_ops, .root = &key->obj, .init_data = &data };
++        struct key *child;
++
++        result = reader->remaining && source && !strchr( source, '\\' ) &&
++                 app_hive_name( reader, source, hivex_node_name_len( reader->hive, nodes[i] ),
++                                buffer, ARRAY_SIZE(buffer), &params.name ) && params.name.len;
++        free( source );
++        if (!result) break;
++        --reader->remaining;
++        if (!(child = create_named_object( &params ))) { result = 0; break; }
++        result = app_hive_tree( reader, child, nodes[i], depth + 1 );
++        release_object( child );
++        if (!result) break;
++    }
++    free( nodes );
++    return result;
++}
++
++static struct key *read_app_hive( int fd )
++{
++    struct app_hive_reader reader;
++    struct key_init_data data = { .options = REG_OPTION_VOLATILE, .modif = current_time };
++    struct object_params params = { .ops = &key_ops, .init_data = &data };
++    struct key *key = NULL;
++    struct stat st;
++    char *file;
++    size_t offset = 0;
++    ssize_t count;
++    hive_node_h node;
++
++    if (fstat( fd, &st ) == -1) { file_set_error(); return NULL; }
++    if (!S_ISREG(st.st_mode) || st.st_size < 4096 || st.st_size > APP_HIVE_MAX_FILE_SIZE)
++    {
++        set_error( STATUS_REGISTRY_CORRUPT );
++        return NULL;
++    }
++    file = mmap( NULL, st.st_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0 );
++    if (file == MAP_FAILED) { file_set_error(); return NULL; }
++    while (offset < st.st_size)
++    {
++        count = pread( fd, file + offset, st.st_size - offset, offset );
++        if (count < 0 && errno == EINTR) continue;
++        if (count <= 0) break;
++        offset += count;
++    }
++    if (offset == st.st_size && (reader.hive = hivex_open_memory( file, offset, 0 )))
++    {
++        reader.remaining = offset / 8;
++        if ((reader.converter = iconv_open( "UTF-16LE", "UTF-8" )) != (iconv_t)-1)
++        {
++            if ((node = hivex_root( reader.hive )) && (key = create_named_object( &params )))
++            {
++                key->flags |= KEY_APP_HIVE;
++                if (!app_hive_tree( &reader, key, node, 0 ))
++                {
++                    release_object( key );
++                    key = NULL;
++                }
++            }
++            iconv_close( reader.converter );
++        }
++        /* Hivex 1.3.26 unmaps the buffer on a successful open. */
++        hivex_close( reader.hive );
++    }
++    else munmap( file, st.st_size );
++    if (!key && !get_error()) set_error( STATUS_REGISTRY_CORRUPT );
++    return key;
++}
++#endif
++
++DECL_HANDLER(load_private_registry)
++{
++#ifdef HAVE_HIVEX
++    struct file *file;
++    struct key *key;
++
++    if (req->access & ~KEY_READ)
++    {
++        set_error( STATUS_NOT_SUPPORTED );
++        return;
++    }
++    if (!(file = get_file_obj( current->process, req->file, FILE_READ_DATA ))) return;
++    key = read_app_hive( get_file_unix_fd( file ));
++    release_object( file );
++    if (!key) return;
++    reply->hkey = alloc_handle_no_access_check( current->process, key, req->access, 0 );
++    release_object( key );
++#else
++    set_error( STATUS_NOT_SUPPORTED );
++#endif
++}
++
+ /* load one of the initial registry files */
+ static int load_init_registry_from_file( const char *filename, struct key *key )
+ {
+@@ -2140,6 +2312,12 @@ DECL_HANDLER(create_key)
+     if (params.objattr->rootdir)
+     {
+         if (!(parent = get_hkey_obj( params.objattr->rootdir, 0 ))) return;
++        if (parent->flags & KEY_APP_HIVE)
++        {
++            release_object( parent );
++            set_error( STATUS_ACCESS_DENIED );
++            return;
++        }
+         params.root = get_wow6432_parent( parent, access, params.name );
+     }
+ 
+@@ -2183,9 +2361,17 @@ DECL_HANDLER(open_key)
+ 
+     if ((key = open_named_object( &params )))
+     {
+-        if (!(access & KEY_WOW64_64KEY)) key = grab_wow6432node( key );
+-        if (key->flags & KEY_PREDEF) set_error( STATUS_PREDEFINED_HANDLE );
+-        reply->hkey = alloc_handle( current->process, key, access, req->attributes );
++        if (key->flags & KEY_APP_HIVE)
++        {
++            if (map_obj_access( &key->obj, access ) & ~KEY_READ) set_error( STATUS_ACCESS_DENIED );
++            else reply->hkey = alloc_handle_no_access_check( current->process, key, access, req->attributes );
++        }
++        else
++        {
++            if (!(access & KEY_WOW64_64KEY)) key = grab_wow6432node( key );
++            if (key->flags & KEY_PREDEF) set_error( STATUS_PREDEFINED_HANDLE );
++            reply->hkey = alloc_handle( current->process, key, access, req->attributes );
++        }
+         if (debug_level > 1) dump_operation( key, NULL, "Open" );
+         release_object( key );
+     }
+diff --git a/server/request_handlers.h b/server/request_handlers.h
+index 9a4c3e7..4afb23b 100644
+--- a/server/request_handlers.h
++++ b/server/request_handlers.h
+@@ -315,6 +315,8 @@ DECL_HANDLER(d3dkmt_mutex_release);
+ DECL_HANDLER(d3dkmt_sync_wait);
+ DECL_HANDLER(d3dkmt_sync_signal);
+ DECL_HANDLER(alpc_create_port);
++DECL_HANDLER(set_token_session_id);
++DECL_HANDLER(load_private_registry);
+ 
+ typedef void (*req_handler)( const void *req, void *reply );
+ static const req_handler req_handlers[REQ_NB_REQUESTS] =
+@@ -627,6 +629,8 @@ static const req_handler req_handlers[REQ_NB_REQUESTS] =
+     (req_handler)req_d3dkmt_sync_wait,
+     (req_handler)req_d3dkmt_sync_signal,
+     (req_handler)req_alpc_create_port,
++    (req_handler)req_set_token_session_id,
++    (req_handler)req_load_private_registry,
+ };
+ 
+ C_ASSERT( sizeof(abstime_t) == 8 );
+@@ -2398,3 +2402,12 @@ C_ASSERT( offsetof(struct alpc_create_port_request, max_msg_len) == 16 );
+ C_ASSERT( sizeof(struct alpc_create_port_request) == 24 );
+ C_ASSERT( offsetof(struct alpc_create_port_reply, handle) == 8 );
+ C_ASSERT( sizeof(struct alpc_create_port_reply) == 16 );
++C_ASSERT( offsetof(struct set_token_session_id_request, handle) == 12 );
++C_ASSERT( offsetof(struct set_token_session_id_request, session_id) == 16 );
++C_ASSERT( sizeof(struct set_token_session_id_request) == 24 );
++C_ASSERT( sizeof(struct set_token_session_id_reply) == 8 );
++C_ASSERT( offsetof(struct load_private_registry_request, file) == 12 );
++C_ASSERT( offsetof(struct load_private_registry_request, access) == 16 );
++C_ASSERT( sizeof(struct load_private_registry_request) == 24 );
++C_ASSERT( offsetof(struct load_private_registry_reply, hkey) == 8 );
++C_ASSERT( sizeof(struct load_private_registry_reply) == 16 );
+diff --git a/server/request_trace.h b/server/request_trace.h
+index 18fb661..0277d8e 100644
+--- a/server/request_trace.h
++++ b/server/request_trace.h
+@@ -3548,6 +3548,23 @@ static void dump_alpc_create_port_reply( const struct alpc_create_port_reply *re
+     fprintf( stderr, " handle=%04x", req->handle );
+ }
+ 
++static void dump_set_token_session_id_request( const struct set_token_session_id_request *req )
++{
++    fprintf( stderr, " handle=%04x", req->handle );
++    fprintf( stderr, ", session_id=%08x", req->session_id );
++}
++
++static void dump_load_private_registry_request( const struct load_private_registry_request *req )
++{
++    fprintf( stderr, " file=%04x", req->file );
++    fprintf( stderr, ", access=%08x", req->access );
++}
++
++static void dump_load_private_registry_reply( const struct load_private_registry_reply *req )
++{
++    fprintf( stderr, " hkey=%04x", req->hkey );
++}
++
+ typedef void (*dump_func)( const void *req );
+ 
+ static const dump_func req_dumpers[REQ_NB_REQUESTS] =
+@@ -3860,6 +3877,8 @@ static const dump_func req_dumpers[REQ_NB_REQUESTS] =
+     (dump_func)dump_d3dkmt_sync_wait_request,
+     (dump_func)dump_d3dkmt_sync_signal_request,
+     (dump_func)dump_alpc_create_port_request,
++    (dump_func)dump_set_token_session_id_request,
++    (dump_func)dump_load_private_registry_request,
+ };
+ 
+ static const dump_func reply_dumpers[REQ_NB_REQUESTS] =
+@@ -4172,6 +4191,8 @@ static const dump_func reply_dumpers[REQ_NB_REQUESTS] =
+     (dump_func)dump_d3dkmt_sync_wait_reply,
+     NULL,
+     (dump_func)dump_alpc_create_port_reply,
++    NULL,
++    (dump_func)dump_load_private_registry_reply,
+ };
+ 
+ static const char * const req_names[REQ_NB_REQUESTS] =
+@@ -4484,6 +4505,8 @@ static const char * const req_names[REQ_NB_REQUESTS] =
+     "d3dkmt_sync_wait",
+     "d3dkmt_sync_signal",
+     "alpc_create_port",
++    "set_token_session_id",
++    "load_private_registry",
+ };
+ 
+ static const struct
+@@ -4593,6 +4616,7 @@ static const struct
+     { "NO_MORE_ENTRIES",             STATUS_NO_MORE_ENTRIES },
+     { "NO_SUCH_DEVICE",              STATUS_NO_SUCH_DEVICE },
+     { "NO_SUCH_FILE",                STATUS_NO_SUCH_FILE },
++    { "NO_SUCH_LOGON_SESSION",       STATUS_NO_SUCH_LOGON_SESSION },
+     { "NO_TOKEN",                    STATUS_NO_TOKEN },
+     { "OBJECT_NAME_COLLISION",       STATUS_OBJECT_NAME_COLLISION },
+     { "OBJECT_NAME_EXISTS",          STATUS_OBJECT_NAME_EXISTS },
+@@ -4619,6 +4643,7 @@ static const struct
+     { "PROCESS_IS_TERMINATING",      STATUS_PROCESS_IS_TERMINATING },
+     { "PROCESS_NOT_IN_JOB",          STATUS_PROCESS_NOT_IN_JOB },
+     { "RANGE_NOT_LOCKED",            STATUS_RANGE_NOT_LOCKED },
++    { "REGISTRY_CORRUPT",            STATUS_REGISTRY_CORRUPT },
+     { "REPARSE_POINT_NOT_RESOLVED",  STATUS_REPARSE_POINT_NOT_RESOLVED },
+     { "SECTION_TOO_BIG",             STATUS_SECTION_TOO_BIG },
+     { "SEMAPHORE_LIMIT_EXCEEDED",    STATUS_SEMAPHORE_LIMIT_EXCEEDED },
+diff --git a/server/token.c b/server/token.c
+index 1a3374e..8cee02f 100644
+--- a/server/token.c
++++ b/server/token.c
+@@ -1543,6 +1543,24 @@ DECL_HANDLER(get_token_groups)
+     }
+ }
+ 
++DECL_HANDLER(set_token_session_id)
++{
++    struct token *token, *caller = thread_get_impersonation_token( current );
++
++    if (!(token = get_token_obj( current->process, req->handle, TOKEN_ADJUST_SESSIONID ))) return;
++    if ((!caller->primary && caller->impersonation_level < SecurityImpersonation) ||
++        !token_find_privilege( caller, SeTcbPrivilege, TRUE ))
++        set_error( STATUS_PRIVILEGE_NOT_HELD );
++    else if (req->session_id && req->session_id != default_session_id)
++        set_error( STATUS_NO_SUCH_LOGON_SESSION );
++    else if (token->session_id != req->session_id)
++    {
++        token->session_id = req->session_id;
++        allocate_luid( &token->modified_id );
++    }
++    release_object( token );
++}
++
+ DECL_HANDLER(get_token_info)
+ {
+     struct token *token;

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# -lt 1 || $# -gt 2 ]]; then
-    printf 'Usage: %s <LLVM-MinGW directory> [p7x]\n' "$0" >&2
+    printf 'Usage: %s <LLVM-MinGW directory> [p7x|native]\n' "$0" >&2
     exit 64
 fi
 
@@ -11,12 +11,25 @@ mingw="$(cd "$1" && pwd -P)"
 build="$project/local/build-ported-wine"
 targets=(dlls/shdocvw/all dlls/riched20/all dlls/msftedit/all)
 p7x_patch=
+native_patch=
 case "${2:-ported}" in
     ported) ;;
     p7x)
         build="$project/local/build-p7x-wine"
         p7x_patch="$project/patches/wine-11.23-wintrust-p7x.patch"
         targets+=(dlls/wintrust/all)
+        ;;
+    native)
+        build="$project/local/build-native-wine"
+        p7x_patch="$project/patches/wine-11.23-wintrust-p7x.patch"
+        native_patch="$project/patches/wine-11.23-app-hives-and-scm.patch"
+        hivex_include="${REVITMAC_HIVEX_INCLUDE:?Set the directory containing hivex.h from hivex 1.3.26}"
+        hivex_library="${REVITMAC_HIVEX_STATIC:?Set the absolute path to libhivex.a from hivex 1.3.26}"
+        native_headers="${REVITMAC_NATIVE_HEADERS:?Set the include directory containing gnutls and freetype2}"
+        test -f "$hivex_include/hivex.h"
+        test -f "$hivex_library"
+        test -f "$native_headers/gnutls/gnutls.h"
+        test -f "$native_headers/freetype2/ft2build.h"
         ;;
     *) printf 'Unknown Wine variant: %s\n' "$2" >&2; exit 64 ;;
 esac
@@ -66,6 +79,9 @@ else
     if [[ -n "$p7x_patch" ]]; then
         git -C "$source" apply --intent-to-add "$p7x_patch"
     fi
+    if [[ -n "$native_patch" ]]; then
+        git -C "$source" apply "$native_patch"
+    fi
     source_digest > "$stamp"
 fi
 
@@ -77,12 +93,32 @@ export LDFLAGS="-isysroot $SDKROOT"
 export ac_cv_func_pipe2=no
 cd "$objects"
 if [[ ! -f Makefile ]]; then
-    arch -x86_64 /bin/bash "$source/configure" --enable-win64 --enable-archs=i386,x86_64 \
-        --with-mingw="$mingw/bin/clang" --without-x --without-wayland \
-        --without-vulkan --without-freetype --without-gnutls --without-gstreamer --without-ffmpeg \
-        --without-sdl --without-opencl --without-pcap --without-cups --without-krb5 \
-        --without-gssapi --without-dbus --without-gettext --disable-winebth_sys
+    configure_flags=(--enable-win64 --enable-archs=i386,x86_64 --with-mingw="$mingw/bin/clang"
+        --without-x --without-wayland --without-vulkan --without-freetype --without-gnutls
+        --without-gstreamer --without-ffmpeg --without-sdl --without-opencl --without-pcap
+        --without-cups --without-krb5 --without-gssapi --without-dbus --without-gettext
+        --disable-winebth_sys)
+    if [[ -n "$native_patch" ]]; then configure_flags+=(--prefix="$build/runtime"); fi
+    arch -x86_64 /bin/bash "$source/configure" "${configure_flags[@]}"
 fi
-arch -x86_64 /usr/bin/make -j"${REVITMAC_BUILD_JOBS:-6}" \
-    "${targets[@]}"
-printf '%s\n' "$objects"
+jobs="${REVITMAC_BUILD_JOBS:-6}"
+if [[ -z "$native_patch" ]]; then
+    arch -x86_64 /usr/bin/make -j"$jobs" "${targets[@]}"
+    printf '%s\n' "$objects"
+    exit 0
+fi
+
+arch -x86_64 /usr/bin/make -j"$jobs" -W "$source/server/registry.c" server/all \
+    "CFLAGS=$CFLAGS -DHAVE_HIVEX -I\"$hivex_include\"" \
+    "LDFLAGS=$LDFLAGS \"$hivex_library\" -liconv"
+arch -x86_64 /usr/bin/make -j"$jobs" install
+
+font_tls_defines="-DHAVE_FT2BUILD_H -DSONAME_LIBFREETYPE='\"libfreetype.dylib\"' -DSONAME_LIBGNUTLS='\"libgnutls.dylib\"'"
+arch -x86_64 /usr/bin/make -j"$jobs" \
+    -W "$source/dlls/win32u/freetype.c" -W "$source/dlls/secur32/schannel_gnutls.c" \
+    "CFLAGS=$CFLAGS -I\"$native_headers\" -I\"$native_headers/freetype2\" $font_tls_defines" \
+    dlls/win32u/win32u.so dlls/secur32/secur32.so
+for module in win32u secur32; do
+    cp "dlls/$module/$module.so" "$build/runtime/lib/wine/x86_64-unix/$module.so"
+done
+printf '%s\n' "$build/runtime"

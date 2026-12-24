@@ -48,6 +48,7 @@ static BOOL forwardCallback(NSString *url)
         @"staging": @"staging-11.23-2027",
         @"staging-ported": @"staging-11.23-ported-2027",
         @"staging-p7x": @"staging-11.23-p7x-2027",
+        @"revitmac-native": @"wine-11.23-revitmac-2027",
         @"highball": @"highball-crossover-2027",
         @"highball-dxmt": @"highball-crossover-2027"
     };
