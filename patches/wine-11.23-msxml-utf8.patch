@@ -1,0 +1,47 @@
+From 00bebd7f5468ef818b37493e61806140d99278fe Mon Sep 17 00:00:00 2001
+From: Nikolay Sivov <nsivov@codeweavers.com>
+Date: Mon, 7 Dec 2026 09:35:19 +0100
+Subject: [PATCH] msxml3/sax: Fix multibyte UTF-8 sequences handling.
+
+Wine-Bug: https://bugs.winehq.org/show_bug.cgi?id=60943
+Signed-off-by: Nikolay Sivov <nsivov@codeweavers.com>
+---
+ dlls/msxml3/saxreader.c | 23 ++++++++++++++++++++---
+ 1 file changed, 20 insertions(+), 3 deletions(-)
+
+diff --git a/dlls/msxml3/saxreader.c b/dlls/msxml3/saxreader.c
+index 4590cb0cb0a7..b0975a530062 100644
+--- a/dlls/msxml3/saxreader.c
++++ b/dlls/msxml3/saxreader.c
+@@ -842,11 +842,28 @@ static size_t convert_get_raw_length(struct input_buffer *buffer)
+     {
+         if (buffer->code_page == CP_UTF8)
+         {
+-            /* Incomplete single byte char, look for a start byte of multibyte char. */
++            /* Not a single-byte case. */
+             if (raw->data[size-1] & 0x80)
+             {
+-                while (--size && !(raw->data[size] & 0xc0))
+-                    ;
++                /* Leading byte 11xxxxxx, skip one. */
++                if ((raw->data[size-1] & 0xc0) == 0xc0)
++                {
++                    --size;
++                }
++                /* One of continuation bytes 10xxxxxx. */
++                else if ((raw->data[size-1] & 0xc0) == 0x80)
++                {
++                    /* Second byte of 3 or 4 byte sequence, skip two. */
++                    if (size >= 2 && ((raw->data[size-2] & 0xe0) == 0xe0))
++                    {
++                        size -= 2;
++                    }
++                    /* Third byte of 4 byte sequence, skip three. */
++                    else if (size >= 3 && ((raw->data[size-3] & 0xf0) == 0xf0))
++                    {
++                        size -= 3;
++                    }
++                }
+             }
+         }
+         else if (is_mb_codepage(buffer->code_page))

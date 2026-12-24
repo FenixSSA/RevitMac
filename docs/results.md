@@ -108,3 +108,19 @@ WINEDEBUG=+wintrust ./scripts/wine-run.sh highball "$PWD/local/win-verify-trust.
 ### Состояние после отката
 
 После завершения отката `Revit.exe` отсутствовал, а SCM сообщал, что `AdskLicensingService` не зарегистрирован. Повторная установка службы из исходного дистрибутива Autodesk вернула `STATE 4 RUNNING` и код службы 0. Единственный `services.exe` запустил исходный `AdskLicensingService.exe`. Штатная команда `AdskLicensingInstHelper.exe list` завершилась с кодом 0 и вернула `[]`. Вход Autodesk из Revit и запуск Revit остаются непроверенными.
+
+## 25 декабря 2026
+
+### Исправление чтения русского пакета
+
+`RCLERUS.adix` содержит русские шаблоны и библиотеки Revit. Дистрибутив `27.0.4.412` также содержит ресурсы русской локали. При обычной установке Autodesk выбирает основной язык по региональным настройкам Windows. В Custom Install доступен параметр «Язык для запуска Revit». После установки официальный параметр `Revit.exe /language RUS` выбирает русский интерфейс. [Язык для Revit](https://help.autodesk.com/cloudhelp/2027/RUS/Revit-Installation/files/GUID-AD97DF47-9620-44DB-9956-0540056DAE39.htm), [параметр `/language`](https://help.autodesk.com/view/rvt/2027/enu/?guid=GUID-BD09C1B4-5520-475D-BE7E-773642EEBD6C)
+
+MSIX SDK читает `AppxBlockMap.xml` через MSXML. При отказе Wine 11.23 передал ему имя `Метри��еская система, заголовок уровня.rft`. В исходном XML у буквы `ч` по смещению 126974 находятся корректные байты `D1 87`. Дефект MSXML разрезал многобайтовый символ при обработке очередного фрагмента. Перенесён коммит WineHQ `00bebd7f5468ef818b37493e61806140d99278fe`, собраны модули i386 и x86_64. [WineHQ #60943](https://bugs.winehq.org/show_bug.cgi?id=60943), [исходный патч Wine](https://github.com/wine-mirror/wine/commit/00bebd7f5468ef818b37493e61806140d99278fe)
+
+После обновления `msxml3.dll` исходный `RCLERUS.adix` вернул `S_OK` при полной валидации `CreatePackageReader`. Все 15 пакетов `RCLE*` из поставки дали тот же результат. SHA-256 исходного русского пакета `217e82dcba78b7c017ce0eedafb1c7cd2208540b1dbfbaf8c68bd69b9dd5250f`. Служба Autodesk в исходном префиксе после проверки была в состоянии `RUNNING`.
+
+### Microsoft .NET Framework и Windows PowerShell
+
+SHA-256 подпись Microsoft и отметка времени установщика .NET Framework 4.8 из дистрибутива Revit прошли проверку Authenticode. В отдельном префиксе установщик вернул код 0. В обеих архитектурах появились `clr.dll` и `fusion.dll`, а ключ `NDP\v4\Full` показал `Release=528049`.
+
+Проверены подпись каталога официального WMF 5.1 для Windows 8.1 и SHA-256 его манифеста `update.mum`. Штатный `wusa.exe` в профиле Windows 8.1 остановился на этапе предварительной проверки с `Assembly Microsoft.WSMan.Management not found`. Windows PowerShell 5.1 в этом префиксе не установлен. [Windows Management Framework](https://learn.microsoft.com/powershell/scripting/windows-powershell/wmf/setup/install-configure), [параметры WUSA](https://learn.microsoft.com/troubleshoot/windows-client/installing-updates-features-roles/command-line-switches-deploy-update-packages)

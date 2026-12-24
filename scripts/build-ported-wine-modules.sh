@@ -12,6 +12,7 @@ build="$project/local/build-ported-wine"
 targets=(dlls/shdocvw/all dlls/riched20/all dlls/msftedit/all)
 p7x_patch=
 native_patch=
+msxml_patch=
 case "${2:-ported}" in
     ported) ;;
     p7x)
@@ -23,6 +24,7 @@ case "${2:-ported}" in
         build="$project/local/build-native-wine"
         p7x_patch="$project/patches/wine-11.23-wintrust-p7x.patch"
         native_patch="$project/patches/wine-11.23-app-hives-and-scm.patch"
+        msxml_patch="$project/patches/wine-11.23-msxml-utf8.patch"
         hivex_include="${REVITMAC_HIVEX_INCLUDE:?Set the directory containing hivex.h from hivex 1.3.26}"
         hivex_library="${REVITMAC_HIVEX_STATIC:?Set the absolute path to libhivex.a from hivex 1.3.26}"
         native_headers="${REVITMAC_NATIVE_HEADERS:?Set the include directory containing gnutls and freetype2}"
@@ -82,6 +84,11 @@ else
     if [[ -n "$native_patch" ]]; then
         git -C "$source" apply "$native_patch"
     fi
+    source_digest > "$stamp"
+fi
+
+if [[ -n "$msxml_patch" ]] && ! git -C "$source" apply --reverse --check "$msxml_patch" 2>/dev/null; then
+    git -C "$source" apply "$msxml_patch"
     source_digest > "$stamp"
 fi
 
