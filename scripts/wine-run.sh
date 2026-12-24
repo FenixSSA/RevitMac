@@ -29,8 +29,7 @@ case "$runtime" in
         fi
         ;;
     staging)
-        : "${REVITMAC_STAGING_WINE:?Set REVITMAC_STAGING_WINE to the absolute path of the Gcenx Wine Staging 11.23 binary}"
-        wine="$REVITMAC_STAGING_WINE"
+        wine="${REVITMAC_STAGING_WINE:-$project/local/runtimes/Wine Staging.app/Contents/Resources/wine/bin/wine}"
         export WINEPREFIX="$project/local/prefixes/staging-11.23-2027"
         ;;
     *)

@@ -10,10 +10,15 @@
 | Отдельный префикс Gcenx Wine Staging 11.23 | Архив пакета совпал с SHA-256 релиза. `cmd.exe` вывел контрольную строку и Windows 10.0.19045, вернул код 0. Реестр сохранён. |
 | Подпись первой части установщика | `osslsigncode 2.16` подтвердил контрольную сумму Authenticode, отметку времени 11 марта 2026 и цепочку Autodesk, Inc., через DigiCert. Промежуточный сертификат DigiCert добавлен только в файл для локальной проверки и подтверждён системным корнем macOS. |
 | Запуск официального загрузчика в Wine Staging | SFX распаковал bootstrap Autodesk 2.21.0.11. Bootstrap запустился, прочитал конфигурацию и дошёл до ожидаемой проверки наличия второй части. В этот момент архив ещё скачивался. |
-| Microsoft .NET Desktop Runtime 10.0.0 x64 | В отдельном диагностическом префиксе Gcenx установщик Microsoft вернул 0. `dotnet --list-runtimes` показал `Microsoft.NETCore.App 10.0.0` и `Microsoft.WindowsDesktop.App 10.0.0`. SHA-512 совпал с опубликованным Microsoft. |
+| Microsoft .NET Desktop Runtime 10.0.0 x64 | В отдельных диагностических префиксах Gcenx и Highball установщик Microsoft вернул 0. `dotnet --list-runtimes` показал `Microsoft.NETCore.App 10.0.0` и `Microsoft.WindowsDesktop.App 10.0.0`. SHA-512 совпал с опубликованным Microsoft. |
 | Direct3D 11 в Gcenx и штатном WineD3D Highball | В обеих конфигурациях проба аппаратного `D3D11CreateDevice` вернула `0x80004005`. |
-| Direct3D 11 в Highball с DXMT | Проба завершилась с 0. Уровень функций `0xb100` (11.1), поддержка 4× и 8× MSAA сообщена для RGBA8 и D24S8, из отрисованной текстуры прочитан ожидаемый пиксель `RGBA(0, 255, 0, 255)`. Проверка относится к внеэкранной текстуре. |
-| Установка Revit, запуск и лицензия | Ожидают проверки после загрузки второй части. |
+| Direct3D 11 в Highball с DXMT | Проба завершилась с 0. Уровень функций `0xb100` (11.1), поддержка 4× и 8× MSAA сообщена для RGBA8 и D24S8, отрисовка в текстуру с 8× MSAA, resolve и чтение вернули ожидаемый пиксель `RGBA(0, 255, 0, 255)`. Проверка относится к внеэкранной текстуре. |
+| Autodesk ODIS и Identity Manager | Компоненты из Revit 2027 прошли проверку Authenticode. ODIS в Wine Staging и Identity Manager 1.17.0.4 на обоих движках установились с кодом 0. Проверены файлы `Installer.exe` и `AdskIdentityManager.exe`. |
+| Autodesk Desktop Licensing Service | Установщик 16.1.0.14849 распаковал файлы и зарегистрировал службу в обоих движках. Запуск через Service Control Manager завершился ошибкой 1053, повторный `sc start` в Wine Staging воспроизвёл её. Проба Win32 показала `services.exe` в сессии 1 на обоих движках. |
+| Прямой диагностический запуск Licensing Service | Подписанный `AdskLicensingService.exe` в диагностическом префиксе Wine Staging поднял локальный HTTP-сервер и вернул 200. После проверки процесс завершён. Аккаунт, права на продукт и работа службы в префиксе Revit пока не проверены. |
+| Основной архив Revit 2027 | Загружено 10 809 102 502 байт. SHA-256 совпал со значением из Chocolatey. MD5 совпал со значением из подписанного пакета Autodesk. Манифест указывает сборку `27.0.4.412`. |
+| Запуск `Setup.exe` | Из распакованной поставки Wine сначала вернула `c0000135`, указав три зависимости ODIS. После добавления `ODIS/odis.bs.wx` и `ODIS/odis.bs.win` в `WINEPATH`, официальный Setup запустился, получил HTTP 200 для запроса манифеста и начал скачивание обновления ODIS. |
+| Установка Revit, запуск и лицензия | Ожидают результата обработки пакета в ODIS. |
 | Работа 2D/3D и Revit Server | Ожидает установленного клиента. |
 
 Команда для проверки диагностического префикса:
@@ -23,7 +28,7 @@
 ./scripts/wine-run.sh staging cmd.exe /d /c 'echo REVITMAC_WINE_OK & ver & exit /b 0'
 ```
 
-Для второго вызова переменная `REVITMAC_STAGING_WINE` должна указывать на исполняемый файл `Wine Staging.app/Contents/Resources/wine/bin/wine` из [Gcenx 11.23](https://github.com/Gcenx/macOS_Wine_builds/releases/tag/11.23). SHA-256 архива `a0ed1eb91bdb90e255c62c4ad60521ac4b7b88bbb8759775c61d8921ef5eed63`.
+Второй вызов ищет `Wine Staging.app` в `local/runtimes/`. Переменная `REVITMAC_STAGING_WINE` позволяет задать абсолютный путь к другому расположению бинарника из [Gcenx 11.23](https://github.com/Gcenx/macOS_Wine_builds/releases/tag/11.23). SHA-256 архива `a0ed1eb91bdb90e255c62c4ad60521ac4b7b88bbb8759775c61d8921ef5eed63`.
 
 SHA-256 первой части Autodesk `0ecb8fdd115084cbe3705dd88ae50cc682794ee2bea82e237acde05f64525cf9`. Для второй части скрипт сверяет значение из [пакета Chocolatey](https://community.chocolatey.org/packages/revit2027). Размер и имя второй части также указаны внутри подписанного bootstrap.
 
@@ -36,3 +41,13 @@ mkdir -p local
 x86_64-w64-mingw32-clang -std=c11 -Wall -Wextra -Werror probes/d3d11.c -o local/d3d11-probe.exe -ld3d11
 ./scripts/wine-run.sh highball-dxmt "$PWD/local/d3d11-probe.exe"
 ```
+
+### Проверить номер сессии Service Control Manager
+
+```bash
+x86_64-w64-mingw32-clang -std=c11 -Wall -Wextra -Werror probes/scm-session.c -o local/scm-session.exe
+./scripts/wine-run.sh staging "$PWD/local/scm-session.exe"
+./scripts/wine-run.sh highball "$PWD/local/scm-session.exe"
+```
+
+Исходник сверяет фактический номер сессии `services.exe` через Win32. Служебная сессия Windows и условие её обнаружения описаны в [WineHQ](https://gitlab.winehq.org/wine/wine/-/merge_requests/9843) и [исходниках Go](https://github.com/golang/sys/blob/master/windows/svc/security.go).

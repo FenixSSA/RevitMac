@@ -10,6 +10,7 @@
 
 ## Повторить проверку
 
-1. Распаковать [Wine Staging 11.23 для macOS](https://github.com/Gcenx/macOS_Wine_builds/releases/tag/11.23) и указать абсолютный путь к его бинарнику в `REVITMAC_STAGING_WINE`. Для проверки встроенного Wine Highball выбрать `highball`.
+1. Распаковать [Wine Staging 11.23 для macOS](https://github.com/Gcenx/macOS_Wine_builds/releases/tag/11.23) в `local/runtimes/`. Для другого расположения задать абсолютный путь к бинарнику в `REVITMAC_STAGING_WINE`. Для проверки встроенного Wine Highball выбрать `highball`.
 2. Создать префикс командой `./scripts/wine-run.sh staging wineboot.exe -i`. Выполнить проверку из журнала.
 3. Запустить `./scripts/fetch-revit-2027.sh` для загрузки двух частей установщика Autodesk. Основной архив занимает около 10,8 ГБ.
+4. Распаковать основной архив командой `7zz x local/downloads/RVT_2027_NA_win_db_002_002.7z -olocal/media/revit-2027`. Запустить проверенный этап загрузчика через `./scripts/install-revit-2027.sh staging local/media/revit-2027`. Статус установки Revit указан в журнале.

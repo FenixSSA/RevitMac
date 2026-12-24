@@ -28,6 +28,7 @@ int main(void)
     ID3D11DeviceContext *context;
     ID3D11Texture2D *render_target;
     ID3D11Texture2D *readback;
+    ID3D11Texture2D *resolved;
     ID3D11RenderTargetView *view;
     D3D_FEATURE_LEVEL selected_level;
     D3D_FEATURE_LEVEL requested_levels[] = {
@@ -51,7 +52,7 @@ int main(void)
         .MipLevels = 1,
         .ArraySize = 1,
         .Format = DXGI_FORMAT_R8G8B8A8_UNORM,
-        .SampleDesc = {.Count = 1},
+        .SampleDesc = {.Count = 8},
         .Usage = D3D11_USAGE_DEFAULT,
         .BindFlags = D3D11_BIND_RENDER_TARGET,
     };
@@ -64,8 +65,13 @@ int main(void)
     if (FAILED(result))
         return failed("CreateRenderTargetView", result);
 
-    texture.Usage = D3D11_USAGE_STAGING;
+    texture.SampleDesc.Count = 1;
     texture.BindFlags = 0;
+    result = ID3D11Device_CreateTexture2D(device, &texture, NULL, &resolved);
+    if (FAILED(result))
+        return failed("CreateTexture2D(resolve target)", result);
+
+    texture.Usage = D3D11_USAGE_STAGING;
     texture.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     result = ID3D11Device_CreateTexture2D(device, &texture, NULL, &readback);
     if (FAILED(result))
@@ -73,8 +79,11 @@ int main(void)
 
     const FLOAT green[] = {0.0f, 1.0f, 0.0f, 1.0f};
     ID3D11DeviceContext_ClearRenderTargetView(context, view, green);
+    ID3D11DeviceContext_ResolveSubresource(
+        context, (ID3D11Resource *)resolved, 0, (ID3D11Resource *)render_target, 0,
+        DXGI_FORMAT_R8G8B8A8_UNORM);
     ID3D11DeviceContext_CopyResource(
-        context, (ID3D11Resource *)readback, (ID3D11Resource *)render_target);
+        context, (ID3D11Resource *)readback, (ID3D11Resource *)resolved);
 
     D3D11_MAPPED_SUBRESOURCE mapped;
     result = ID3D11DeviceContext_Map(
@@ -84,11 +93,12 @@ int main(void)
 
     const unsigned char *pixel = (const unsigned char *)mapped.pData + 32 * mapped.RowPitch + 32 * 4;
     int matches = pixel[0] == 0 && pixel[1] == 255 && pixel[2] == 0 && pixel[3] == 255;
-    printf("Render target readback: RGBA(%u, %u, %u, %u)\n",
+    printf("8x MSAA resolve readback: RGBA(%u, %u, %u, %u)\n",
            pixel[0], pixel[1], pixel[2], pixel[3]);
 
     ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)readback, 0);
     ID3D11Texture2D_Release(readback);
+    ID3D11Texture2D_Release(resolved);
     ID3D11RenderTargetView_Release(view);
     ID3D11Texture2D_Release(render_target);
     ID3D11DeviceContext_Release(context);
