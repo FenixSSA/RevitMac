@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# -lt 2 ]]; then
-    printf 'Usage: %s highball|staging <wine argument> [...]\n' "$0" >&2
+    printf 'Usage: %s highball|highball-dxmt|staging <wine argument> [...]\n' "$0" >&2
     exit 64
 fi
 
@@ -11,13 +11,22 @@ runtime=$1
 shift
 
 case "$runtime" in
-    highball)
+    highball|highball-dxmt)
         engine="$HOME/Library/Application Support/Highball/engines/x64-crossover26.3-r29"
         wine="$engine/engine/bin/wine"
         export WINEPREFIX="$project/local/prefixes/highball-crossover-2027"
         export DYLD_FALLBACK_FRAMEWORK_PATH="$engine/frameworks"
         export DYLD_FALLBACK_LIBRARY_PATH="$engine/frameworks:$engine/frameworks/GStreamer.framework/Versions/1.0/lib"
         export GST_PLUGIN_PATH="$engine/frameworks/GStreamer.framework/Versions/1.0/lib/gstreamer-1.0"
+        if [[ "$runtime" == highball-dxmt ]]; then
+            renderer="$engine/renderers/dxmt/wine"
+            if [[ ! -f "$renderer/x86_64-windows/d3d11.dll" ]]; then
+                printf 'DXMT overlay is missing: %s\n' "$renderer" >&2
+                exit 69
+            fi
+            export WINEDLLPATH_PREPEND="$renderer"
+            export DXMT_ALLOW_CROSS_PROCESS_SWAPCHAIN=1
+        fi
         ;;
     staging)
         : "${REVITMAC_STAGING_WINE:?Set REVITMAC_STAGING_WINE to the absolute path of the Gcenx Wine Staging 11.23 binary}"
