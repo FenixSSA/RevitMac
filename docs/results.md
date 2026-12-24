@@ -18,8 +18,9 @@
 | Прямой диагностический запуск Licensing Service | Подписанный `AdskLicensingService.exe` в диагностическом префиксе Wine Staging поднял локальный HTTP-сервер и вернул 200. После проверки процесс завершён. Аккаунт, права на продукт и работа службы в префиксе Revit пока не проверены. |
 | Основной архив Revit 2027 | Загружено 10 809 102 502 байт. SHA-256 совпал со значением из Chocolatey. MD5 совпал со значением из подписанного пакета Autodesk. Манифест указывает сборку `27.0.4.412`. |
 | Запуск `Setup.exe` | Из распакованной поставки Wine сначала вернула `c0000135`, указав три зависимости ODIS. После добавления `ODIS/odis.bs.wx` и `ODIS/odis.bs.win` в `WINEPATH`, официальный Setup запустился, получил HTTP 200 для запроса манифеста и начал скачивание обновления ODIS. |
-| Установка Revit, запуск и лицензия | Ожидают результата обработки пакета в ODIS. |
-| Работа 2D/3D и Revit Server | Ожидает установленного клиента. |
+| Полная установка в Wine Staging и Highball | В обоих префиксах ODIS дошёл до установки пакетов и начал откат. Минимум три пакета завершились ошибкой 4005 с результатом MSIX `0x8BAD0042`: Geospatial Coordinate Systems, Autodesk Material Library 5 и Autodesk Material Library Base Resolution Image Library 5. `Revit.exe` отсутствует в обоих префиксах. |
+| Проверка подписей MSIX | Подписи и отметки времени пакетов принял `osslsigncode 2.16` на macOS. При вызове `WinVerifyTrust` для исходной подписи P7X оба Wine-движка вернули `0x57` и записали `SoftpubLoadMessage unimplemented for 3`. Это значение `WTD_CHOICE_BLOB`, которое MSIX использует при проверке подписи. Установщик на Highball вернул код 165 в macOS, младший байт ошибки Windows 4005. |
+| Вход Autodesk, работа 2D/3D и Revit Server | Ожидают установленного клиента. Доступность Direct3D 11 проверена отдельно в пробе DXMT. |
 
 Команда для проверки диагностического префикса:
 
@@ -51,3 +52,19 @@ x86_64-w64-mingw32-clang -std=c11 -Wall -Wextra -Werror probes/scm-session.c -o 
 ```
 
 Исходник сверяет фактический номер сессии `services.exe` через Win32. Служебная сессия Windows и условие её обнаружения описаны в [WineHQ](https://gitlab.winehq.org/wine/wine/-/merge_requests/9843) и [исходниках Go](https://github.com/golang/sys/blob/master/windows/svc/security.go).
+
+### Повторить проверку совместимости MSIX
+
+Проба передаёт штатному Windows API запрос на проверку подписи, цепочки и отзыва сертификатов. Нужен неизменённый пакет из официального архива.
+
+```bash
+media="$PWD/local/media/revit-2027"
+mkdir -p local
+unzip -p "$media/Content/ADSKMaterials/CM/MaterialLibrary5.adix" AppxSignature.p7x > local/autodesk-material-signature.p7x
+x86_64-w64-mingw32-clang -std=c11 -Wall -Wextra -Werror -municode probes/win-verify-trust.c -o local/win-verify-trust.exe -lwintrust
+windows_signature="Z:${PWD//\//\\}\\local\\autodesk-material-signature.p7x"
+WINEDEBUG=+wintrust ./scripts/wine-run.sh staging "$PWD/local/win-verify-trust.exe" --appx-signature "$windows_signature"
+WINEDEBUG=+wintrust ./scripts/wine-run.sh highball "$PWD/local/win-verify-trust.exe" --appx-signature "$windows_signature"
+```
+
+[Расшифровка ошибки MSIX](https://learn.microsoft.com/en-us/windows/msix/desktop/managing-your-msix-deployment-troubleshooting) · [Проверка P7X в Microsoft MSIX SDK](https://github.com/microsoft/msix-packaging/blob/master/src/msix/PAL/Signature/Win32/SignatureValidator.cpp) · [Обработчик Wine 11.23](https://github.com/wine-mirror/wine/blob/wine-11.23/dlls/wintrust/softpub.c)

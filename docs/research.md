@@ -19,6 +19,8 @@ Linux-сборка использует ELF, glibc, X11/XWayland и графич
 - Полный пакет Revit 2027 содержит .NET Desktop 10.0.0, .NET Framework 4.8, Microsoft Edge WebView2, Autodesk Identity Manager и Autodesk Desktop Licensing Service. Официальный Windows-установщик .NET Desktop 10.0.0 проверен в отдельных диагностических префиксах Wine Staging и Highball. [Пакеты .NET от Microsoft](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)
 - План графических проб начинается с обычного окна 3D и сравнением доступных рендереров. Accelerated Graphics проверяется отдельной пробой после стабильного обычного вида. В FAQ Autodesk для Accelerated Graphics указан минимум DirectX 11. [FAQ Autodesk](https://help.autodesk.com/cloudhelp/2027/ENU/Revit-DocumentPresent/files/GUID-1514E319-7DAB-422E-9BA3-142D135B5EBB.htm)
 
+В оглавлениях официальных архивов Revit 2025 и 2026 есть пакеты ADIX, включая Material Library и библиотеки содержимого. Для 2024 наличие ADIX также подтверждено на Autodesk Community. Замену выпуска следует оценивать с учётом формата рабочих моделей и версии Revit Server. [Revit 2025](https://forums.autodesk.com/t5/installation-licensing-forum/2025-product-download-links/td-p/12663593/page/3) · [Revit 2026](https://forums.autodesk.com/t5/technology-administrator-forum/2026-autodesk-product-download-links/td-p/13407100) · [Revit 2024](https://forums.autodesk.com/t5/revit-architecture-forum/revit-2024-family-templates/td-p/12206077)
+
 В Revit 2027 Autodesk убрала встроенный Viewer Mode. Проверка вида в выбранном выпуске проводится после штатного входа Autodesk. [Изменение в Revit 2027](https://help.autodesk.com/cloudhelp/2027/ENU/Revit-WhatsNew/files/GUID-2D1C3667-B5F0-4243-B050-DBD9D7CFAC65.htm)
 
 ## Revit Server
