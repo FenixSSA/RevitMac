@@ -122,10 +122,11 @@ arch -x86_64 /usr/bin/make -j"$jobs" install
 
 font_tls_defines="-DHAVE_FT2BUILD_H -DSONAME_LIBFREETYPE='\"libfreetype.dylib\"' -DSONAME_LIBGNUTLS='\"libgnutls.dylib\"'"
 arch -x86_64 /usr/bin/make -j"$jobs" \
-    -W "$source/dlls/win32u/freetype.c" -W "$source/dlls/secur32/schannel_gnutls.c" \
+    -W "$source/dlls/win32u/freetype.c" -W "$source/dlls/dwrite/freetype.c" \
+    -W "$source/dlls/secur32/schannel_gnutls.c" \
     "CFLAGS=$CFLAGS -I\"$native_headers\" -I\"$native_headers/freetype2\" $font_tls_defines" \
-    dlls/win32u/win32u.so dlls/secur32/secur32.so
-for module in win32u secur32; do
+    dlls/win32u/win32u.so dlls/dwrite/dwrite.so dlls/secur32/secur32.so
+for module in win32u dwrite secur32; do
     cp "dlls/$module/$module.so" "$build/runtime/lib/wine/x86_64-unix/$module.so"
 done
 printf '%s\n' "$build/runtime"

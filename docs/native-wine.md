@@ -28,7 +28,7 @@ export REVITMAC_NATIVE_HEADERS="$PWD/local/deps/ports-headers/opt/local/include"
 ./scripts/build-ported-wine-modules.sh /absolute/path/to/llvm-mingw native
 ```
 
-`REVITMAC_NATIVE_HEADERS` указывает на каталог `include`, в который извлечены `gnutls` и `freetype2` из пакетов MacPorts. Скрипт устанавливает Wine в `local/build-native-wine/runtime`. Переменная `REVITMAC_NATIVE_WINE` принимает абсолютный путь к `bin/wine` уже собранной версии. `REVITMAC_NATIVE_PREFIX` принимает имя отдельной бутылки внутри `local/prefixes/`.
+`REVITMAC_NATIVE_HEADERS` указывает на каталог `include`, в который извлечены `gnutls` и `freetype2` из пакетов MacPorts. Скрипт устанавливает Wine в `local/build-native-wine/runtime`. Сборка связывает с FreeType два Unix-модуля. `win32u.so` обслуживает GDI, а `dwrite.so` растеризует глифы для DirectWrite и WPF. Переменная `REVITMAC_NATIVE_WINE` принимает абсолютный путь к `bin/wine` уже собранной версии. `REVITMAC_NATIVE_PREFIX` принимает имя отдельной бутылки внутри `local/prefixes/`.
 
 ## Инициализировать и проверить
 
