@@ -32,6 +32,9 @@ export REVITMAC_NATIVE_HEADERS="$PWD/local/deps/ports-headers/opt/local/include"
 
 ## Инициализировать и проверить
 
+Перед полным Setup проверьте, что в префиксе доступен Wine Mono 11.3.0. Он нужен для отдельных действий установщика Revit, собранных под .NET Framework. В испытании использован официальный [MSI WineHQ](https://dl.winehq.org/wine/wine-mono/11.3.0/wine-mono-11.3.0-x86.msi) с SHA-256 `df2dfc1665c2511882e7cabd56eafd0c0a3d94e5a7e86f969277f6c189d418d3`. Состояние проверки полной установки записано в [журнале](results.md).
+
+
 ```bash
 WINEDLLOVERRIDES='mscoree,mshtml=d' ./scripts/wine-run.sh revitmac-native wineboot.exe -u
 ./scripts/wine-run.sh revitmac-native 'C:\windows\syswow64\cmd.exe' /d /c ver
