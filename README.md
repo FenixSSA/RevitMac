@@ -6,6 +6,7 @@
 - [Перенос Wine на macOS и обработчик входа](docs/wine-port.md)
 - [Подписи ADIX и сборка Wine с поддержкой P7X](docs/p7x.md)
 - [Сборка Wine для ADIX и Autodesk Licensing](docs/native-wine.md)
+- [Windows PowerShell для действий установщика Revit](docs/powershell.md)
 - [Журнал проверок](docs/results.md)
 - [Этапы и критерии приёмки](docs/superpowers/plans/2026-12-24-revit-wine.md)
 

@@ -124,3 +124,10 @@ MSIX SDK читает `AppxBlockMap.xml` через MSXML. При отказе W
 SHA-256 подпись Microsoft и отметка времени установщика .NET Framework 4.8 из дистрибутива Revit прошли проверку Authenticode. В отдельном префиксе установщик вернул код 0. В обеих архитектурах появились `clr.dll` и `fusion.dll`, а ключ `NDP\v4\Full` показал `Release=528049`.
 
 Проверены подпись каталога официального WMF 5.1 для Windows 8.1 и SHA-256 его манифеста `update.mum`. Штатный `wusa.exe` в профиле Windows 8.1 остановился на этапе предварительной проверки с `Assembly Microsoft.WSMan.Management not found`. Windows PowerShell 5.1 в этом префиксе не установлен. [Windows Management Framework](https://learn.microsoft.com/powershell/scripting/windows-powershell/wmf/setup/install-configure), [параметры WUSA](https://learn.microsoft.com/troubleshoot/windows-client/installing-updates-features-roles/command-line-switches-deploy-update-packages)
+
+
+В полном прогоне с локалью Windows `ru-RU` ODIS сообщил `Installation of package: Essential RUS Content for Revit 2027 is successful`. При откате основной установки ODIS затем удалил и этот пакет. Журнал подтверждает установку русского содержимого через обычный Setup.
+
+Исходный Microsoft CLR принял подпись `System.Management.Automation.dll`. Контрольное изменение одного байта в копии файла было отклонено с `0x8013141A`. Девять исходных сборок из WMF 5.1 прошли принудительную проверку strong name и штатную регистрацию через Microsoft Fusion. Оригинальные загрузчики `mscoree.dll` из опубликованного Microsoft .NET Framework 4 прошли проверку Authenticode вместе с отметками времени.
+
+Управляемая проба в Microsoft .NET Framework показала CLR `4.0.30319.42000`, Windows PowerShell `5.1.14409.1005` и `System.Security.AccessControl.DirectorySecurity` от `Get-Acl`. Код выхода 0. Так подтверждена работа PowerShell внутри процесса .NET, необходимая действиям Autodesk. [Команды и состав компонентов](powershell.md)

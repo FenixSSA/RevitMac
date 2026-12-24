@@ -42,7 +42,18 @@ case "$runtime" in
         ;;
     revitmac-native)
         wine="${REVITMAC_NATIVE_WINE:-$project/local/build-native-wine/runtime/bin/wine}"
-        export WINEPREFIX="$project/local/prefixes/wine-11.23-revitmac-2027"
+        prefix_name="${REVITMAC_NATIVE_PREFIX:-wine-11.23-revitmac-2027}"
+        case "$prefix_name" in
+            .|..|*[!A-Za-z0-9._-]*)
+                printf 'REVITMAC_NATIVE_PREFIX must be a directory name within local/prefixes.\n' >&2
+                exit 64
+                ;;
+        esac
+        export WINEPREFIX="$project/local/prefixes/$prefix_name"
+        if [[ -L "$WINEPREFIX" ]]; then
+            printf 'The native Wine prefix must be a directory rather than a symlink.\n' >&2
+            exit 64
+        fi
         export WINESERVER="${wine%/*}/wineserver"
         export DYLD_FALLBACK_LIBRARY_PATH="$project/local/runtimes/Wine Staging.app/Contents/Resources/wine/lib"
         export XDG_CACHE_HOME="$project/local/work/cache"
