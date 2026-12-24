@@ -1,0 +1,610 @@
+diff --git a/dlls/wintrust/Makefile.in b/dlls/wintrust/Makefile.in
+index 0c8d1b3..5001610 100644
+--- a/dlls/wintrust/Makefile.in
++++ b/dlls/wintrust/Makefile.in
+@@ -8,6 +8,7 @@ VER_PRODUCTVERSION = 6,1,7601,23769
+ SOURCES = \
+ 	asn.c \
+ 	crypt.c \
++	p7x.c \
+ 	register.c \
+ 	softpub.c \
+ 	wintrust_main.c
+diff --git a/dlls/wintrust/p7x.c b/dlls/wintrust/p7x.c
+new file mode 100644
+index 0000000..d4049ca
+--- /dev/null
++++ b/dlls/wintrust/p7x.c
+@@ -0,0 +1,460 @@
++/*
++ * Appx signature blob verification
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public License
++ * as published by the Free Software Foundation; either version 2.1
++ * of the License, or (at your option) any later version.
++ */
++
++#include <stdarg.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "windef.h"
++#include "winbase.h"
++#include "winternl.h"
++#include "wintrust.h"
++#include "mssip.h"
++#include "softpub.h"
++#include "wine/debug.h"
++#include "p7x.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(wintrust);
++
++static const DWORD encoding = X509_ASN_ENCODING | PKCS_7_ASN_ENCODING;
++static const GUID appx_p7x = {0x5598cff1, 0x68db, 0x4340, {0xb5,0x7f,0x1c,0xac,0xf8,0x8c,0x9a,0x51}};
++static const GUID authenticode = WINTRUST_ACTION_GENERIC_VERIFY_V2;
++static const char rfc3161_oid[] = "1.3.6.1.4.1.311.3.3.1";
++static const char tst_info_oid[] = "1.2.840.113549.1.9.16.1.4";
++static const char ess_cert_oid[] = "1.2.840.113549.1.9.16.2.12";
++static const char ess_cert_v2_oid[] = "1.2.840.113549.1.9.16.2.47";
++
++BOOL p7x_is_blob(const CRYPT_PROVIDER_DATA *data)
++{
++    const WINTRUST_BLOB_INFO *blob;
++
++    if (data->pWintrustData->dwUnionChoice != WTD_CHOICE_BLOB) return FALSE;
++    blob = data->pWintrustData->pBlob;
++    return blob && blob->cbStruct >= sizeof(*blob) && IsEqualGUID(&blob->gSubject, &appx_p7x);
++}
++
++static BOOL msg_has_type(HCRYPTMSG message, const char *type)
++{
++    char actual[80];
++    DWORD size = sizeof(actual);
++
++    return CryptMsgGetParam(message, CMSG_INNER_CONTENT_TYPE_PARAM, 0, actual, &size) &&
++           !strcmp(actual, type);
++}
++
++DWORD p7x_open_message(CRYPT_PROVIDER_DATA *data)
++{
++    const WINTRUST_BLOB_INFO *blob = data->pWintrustData->pBlob;
++    DWORD count, size = sizeof(count);
++
++    if (!p7x_is_blob(data) || !data->pgActionID || !IsEqualGUID(data->pgActionID, &authenticode) ||
++        !blob->pbMemObject || blob->cbMemObject <= 4 || blob->cbMemObject > (2 << 20) ||
++        blob->pbMemSignedMsg || blob->cbMemSignedMsg)
++        return ERROR_INVALID_PARAMETER;
++    if (memcmp(blob->pbMemObject, "PKCX", 4))
++        return TRUST_E_SUBJECT_FORM_UNKNOWN;
++
++    if (!(data->hMsg = CryptMsgOpenToDecode(encoding, 0, 0, 0, NULL, NULL)) ||
++        !CryptMsgUpdate(data->hMsg, blob->pbMemObject + 4, blob->cbMemObject - 4, TRUE))
++    {
++        DWORD err = GetLastError();
++        return err ? err : TRUST_E_SUBJECT_FORM_UNKNOWN;
++    }
++
++    if (!msg_has_type(data->hMsg, SPC_INDIRECT_DATA_OBJID) ||
++        !CryptMsgGetParam(data->hMsg, CMSG_SIGNER_COUNT_PARAM, 0, &count, &size) || count != 1)
++        return TRUST_E_NOSIGNATURE;
++    data->dwEncoding = encoding;
++    data->pPDSip->gSubject = appx_p7x;
++    GetSystemTimeAsFileTime(&data->sftSystemTime);
++    return ERROR_SUCCESS;
++}
++
++static void *message_parameter(HCRYPTMSG message, DWORD parameter, DWORD *size)
++{
++    void *value;
++
++    if (!CryptMsgGetParam(message, parameter, 0, NULL, size) || !*size) return NULL;
++    if (!(value = malloc(*size))) return NULL;
++    if (!CryptMsgGetParam(message, parameter, 0, value, size))
++    {
++        free(value);
++        return NULL;
++    }
++    return value;
++}
++
++static void *decode(const CRYPT_DATA_BLOB *blob, const char *type)
++{
++    DWORD size;
++    void *value = NULL;
++
++    if (blob->cbData && blob->pbData && CryptDecodeObjectEx(encoding, type, blob->pbData, blob->cbData,
++        CRYPT_DECODE_ALLOC_FLAG, NULL, &value, &size)) return value;
++    return NULL;
++}
++
++/* Each of these attributes has at most one value. Leave absent attributes empty. */
++static BOOL get_attribute(const CRYPT_ATTRIBUTES *attrs, const char *oid, CRYPT_DATA_BLOB *value)
++{
++    unsigned int i;
++
++    memset(value, 0, sizeof(*value));
++    for (i = 0; i < attrs->cAttr; ++i)
++    {
++        const CRYPT_ATTRIBUTE *attr = &attrs->rgAttr[i];
++
++        if (strcmp(attr->pszObjId, oid)) continue;
++        if (value->cbData || attr->cValue != 1 || !attr->rgValue[0].cbData) return FALSE;
++        *value = attr->rgValue[0];
++    }
++    return TRUE;
++}
++
++static const WCHAR *hash_algorithm(const char *oid)
++{
++    if (!strcmp(oid, szOID_NIST_sha256)) return L"SHA256";
++    if (!strcmp(oid, szOID_NIST_sha384)) return L"SHA384";
++    if (!strcmp(oid, szOID_NIST_sha512)) return L"SHA512";
++    return NULL;
++}
++
++static BOOL hash_matches(const WCHAR *algorithm, const CRYPT_DATA_BLOB *data, const CRYPT_DATA_BLOB *expected)
++{
++    BYTE actual[64];
++    DWORD size = sizeof(actual);
++
++    return algorithm && CryptHashCertificate2(algorithm, 0, NULL, data->pbData, data->cbData, actual, &size) &&
++           expected->cbData == size && !memcmp(expected->pbData, actual, size);
++}
++
++/* CryptMsg verifies the signed attributes. Bind their digest to the message payload too. */
++static BOOL check_signed_content(const CMSG_SIGNER_INFO *signer, const char *expected_type,
++                                 const CRYPT_DATA_BLOB *payload)
++{
++    CRYPT_DATA_BLOB value;
++    CRYPT_DATA_BLOB *digest = NULL;
++    char **type = NULL;
++    BOOL valid = FALSE;
++
++    if (get_attribute(&signer->AuthAttrs, szOID_RSA_contentType, &value) &&
++        (type = decode(&value, X509_OBJECT_IDENTIFIER)) && !strcmp(*type, expected_type) &&
++        get_attribute(&signer->AuthAttrs, szOID_RSA_messageDigest, &value) &&
++        (digest = decode(&value, X509_OCTET_STRING)))
++        valid = hash_matches(hash_algorithm(signer->HashAlgorithm.pszObjId), payload, digest);
++
++    LocalFree(type);
++    LocalFree(digest);
++    return valid;
++}
++
++/* Authenticode carries PKCS #7 ANY content. Its digest covers the sequence contents. */
++static BOOL check_authenticode_content(HCRYPTMSG message, const CMSG_SIGNER_INFO *signer)
++{
++    CRYPT_DATA_BLOB encoded = {0}, payload = {0};
++    CRYPT_SEQUENCE_OF_ANY *sequence = NULL;
++    DWORD size, i;
++    BOOL valid = FALSE;
++
++    encoded.pbData = message_parameter(message, CMSG_CONTENT_PARAM, &encoded.cbData);
++    if (!encoded.pbData || !CryptDecodeObjectEx(encoding, X509_SEQUENCE_OF_ANY, encoded.pbData,
++        encoded.cbData, CRYPT_DECODE_ALLOC_FLAG | CRYPT_DECODE_NOCOPY_FLAG, NULL, &sequence, &size) ||
++        sequence->cValue != 2)
++        goto done;
++    payload.pbData = sequence->rgValue[0].pbData;
++    for (i = 0; i < sequence->cValue; ++i)
++        payload.cbData += sequence->rgValue[i].cbData;
++    if (payload.cbData != encoded.pbData + encoded.cbData - payload.pbData) goto done;
++    valid = check_signed_content(signer, SPC_INDIRECT_DATA_OBJID, &payload);
++
++done:
++    LocalFree(sequence);
++    free(encoded.pbData);
++    return valid;
++}
++
++static BOOL certificate_usage(PCCERT_CONTEXT cert, const char *purpose, BOOL timestamp)
++{
++    CERT_EXTENSION *ext;
++    CERT_ENHKEY_USAGE *usage;
++    DWORD i;
++    BOOL valid = FALSE;
++
++    ext = CertFindExtension(szOID_ENHANCED_KEY_USAGE, cert->pCertInfo->cExtension, cert->pCertInfo->rgExtension);
++    if (!ext || (timestamp && !ext->fCritical) || !(usage = decode(&ext->Value, X509_ENHANCED_KEY_USAGE)))
++        return FALSE;
++    if (!timestamp || usage->cUsageIdentifier == 1)
++        for (i = 0; i < usage->cUsageIdentifier; ++i)
++            if (!strcmp(usage->rgpszUsageIdentifier[i], purpose))
++            {
++                valid = TRUE;
++                break;
++            }
++    LocalFree(usage);
++    return valid;
++}
++
++static const WCHAR *decode_hash_algorithm(const CRYPT_DATA_BLOB *blob)
++{
++    CRYPT_SEQUENCE_OF_ANY *identifier = decode(blob, X509_SEQUENCE_OF_ANY);
++    const WCHAR *algorithm = NULL;
++    char **oid = NULL;
++
++    if (identifier && (identifier->cValue == 1 ||
++        (identifier->cValue == 2 && identifier->rgValue[1].cbData == 2 &&
++         !memcmp(identifier->rgValue[1].pbData, "\x05\x00", 2))) &&
++        (oid = decode(&identifier->rgValue[0], X509_OBJECT_IDENTIFIER)))
++        algorithm = hash_algorithm(*oid);
++
++    LocalFree(oid);
++    LocalFree(identifier);
++    return algorithm;
++}
++
++static BOOL check_issuer_serial(const CRYPT_DATA_BLOB *blob, PCCERT_CONTEXT cert)
++{
++    CRYPT_SEQUENCE_OF_ANY *issuer_serial = decode(blob, X509_SEQUENCE_OF_ANY);
++    CRYPT_INTEGER_BLOB *serial = NULL;
++    CERT_ALT_NAME_INFO *issuer = NULL;
++    DWORD i;
++    BOOL valid = FALSE;
++
++    if (issuer_serial && issuer_serial->cValue == 2 &&
++        (issuer = decode(&issuer_serial->rgValue[0], X509_ALTERNATE_NAME)) &&
++        (serial = decode(&issuer_serial->rgValue[1], X509_MULTI_BYTE_INTEGER)) &&
++        CertCompareIntegerBlob(serial, &cert->pCertInfo->SerialNumber))
++        for (i = 0; i < issuer->cAltEntry; ++i)
++            if (issuer->rgAltEntry[i].dwAltNameChoice == CERT_ALT_NAME_DIRECTORY_NAME &&
++                CertCompareCertificateName(X509_ASN_ENCODING, &issuer->rgAltEntry[i].DirectoryName,
++                                           &cert->pCertInfo->Issuer))
++            {
++                valid = TRUE;
++                break;
++            }
++
++    LocalFree(serial);
++    LocalFree(issuer);
++    LocalFree(issuer_serial);
++    return valid;
++}
++
++/* RFC 3161 and RFC 5816 bind the timestamp to its actual signer certificate. */
++static BOOL check_ess_certificate(const CRYPT_DATA_BLOB *attr, PCCERT_CONTEXT cert, BOOL v2)
++{
++    CRYPT_SEQUENCE_OF_ANY *signing_certs = NULL, *cert_ids = NULL, *cert_id = NULL;
++    CRYPT_DATA_BLOB *digest = NULL;
++    CRYPT_DATA_BLOB encoded_cert = {cert->cbCertEncoded, (BYTE *)cert->pbCertEncoded};
++    const WCHAR *algorithm = v2 ? L"SHA256" : L"SHA1";
++    unsigned int hash_index = 0;
++    BOOL valid = FALSE;
++
++    if (!(signing_certs = decode(attr, X509_SEQUENCE_OF_ANY)) || !signing_certs->cValue ||
++        !(cert_ids = decode(&signing_certs->rgValue[0], X509_SEQUENCE_OF_ANY)) || !cert_ids->cValue ||
++        !(cert_id = decode(&cert_ids->rgValue[0], X509_SEQUENCE_OF_ANY)) || !cert_id->cValue)
++        goto done;
++
++    if (v2 && cert_id->rgValue[0].cbData && cert_id->rgValue[0].pbData[0] == 0x30)
++    {
++        algorithm = decode_hash_algorithm(&cert_id->rgValue[0]);
++        hash_index = 1;
++    }
++    if (cert_id->cValue <= hash_index || cert_id->cValue > hash_index + 2 ||
++        !(digest = decode(&cert_id->rgValue[hash_index], X509_OCTET_STRING)) ||
++        !hash_matches(algorithm, &encoded_cert, digest))
++        goto done;
++    valid = cert_id->cValue == hash_index + 1 || check_issuer_serial(&cert_id->rgValue[hash_index + 1], cert);
++
++done:
++    LocalFree(digest);
++    LocalFree(cert_id);
++    LocalFree(cert_ids);
++    LocalFree(signing_certs);
++    return valid;
++}
++
++/* Decode only the RFC 3161 fields we consume. Unsupported extensions fail closed. */
++static BOOL read_timestamp(const CRYPT_DATA_BLOB *content, const CMSG_SIGNER_INFO *outer, FILETIME *time)
++{
++    CRYPT_DATA_BLOB *digest = NULL;
++    CRYPT_SEQUENCE_OF_ANY *info = NULL, *imprint = NULL;
++    const WCHAR *algorithm;
++    static const BYTE optional_tags[] = {0x30, 0x01, 0x02, 0xa0};
++    DWORD i, tag = 0, size = sizeof(*time);
++    BOOL valid = FALSE;
++
++    if (!(info = decode(content, X509_SEQUENCE_OF_ANY)) || info->cValue < 5 ||
++        info->rgValue[0].cbData != 3 || memcmp(info->rgValue[0].pbData, "\x02\x01\x01", 3) ||
++        !(imprint = decode(&info->rgValue[2], X509_SEQUENCE_OF_ANY)) || imprint->cValue != 2 ||
++        !(algorithm = decode_hash_algorithm(&imprint->rgValue[0])) ||
++        !(digest = decode(&imprint->rgValue[1], X509_OCTET_STRING)) ||
++        !hash_matches(algorithm, &outer->EncryptedHash, digest) ||
++        !info->rgValue[4].cbData || info->rgValue[4].pbData[0] != 0x18)
++        goto done;
++
++    for (i = 5; i < info->cValue; ++i)
++    {
++        if (!info->rgValue[i].cbData) goto done;
++        while (tag < ARRAY_SIZE(optional_tags) && info->rgValue[i].pbData[0] != optional_tags[tag]) ++tag;
++        if (tag == ARRAY_SIZE(optional_tags)) goto done;
++        ++tag;
++    }
++
++    valid = CryptDecodeObjectEx(encoding, X509_CHOICE_OF_TIME, info->rgValue[4].pbData,
++                                 info->rgValue[4].cbData, 0, NULL, time, &size);
++
++done:
++    LocalFree(digest);
++    LocalFree(imprint);
++    LocalFree(info);
++    return valid;
++}
++
++DWORD p7x_chain_flags(const WINTRUST_DATA *data)
++{
++    DWORD flags = 0;
++
++    if (data->dwProvFlags & WTD_REVOCATION_CHECK_END_CERT)
++        flags |= CERT_CHAIN_REVOCATION_CHECK_END_CERT;
++    else if (data->dwProvFlags & WTD_REVOCATION_CHECK_CHAIN)
++        flags |= CERT_CHAIN_REVOCATION_CHECK_CHAIN;
++    else if (data->dwProvFlags & WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT)
++        flags |= CERT_CHAIN_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT;
++    else if (!(data->dwProvFlags & WTD_REVOCATION_CHECK_NONE) && data->fdwRevocationChecks == WTD_REVOKE_WHOLECHAIN)
++        flags |= CERT_CHAIN_REVOCATION_CHECK_CHAIN;
++
++    if (data->dwProvFlags & WTD_CACHE_ONLY_URL_RETRIEVAL)
++        flags |= CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL | CERT_CHAIN_REVOCATION_CHECK_CACHE_ONLY;
++    return flags;
++}
++
++BOOL p7x_chain_disallowed(PCCERT_CHAIN_CONTEXT chain)
++{
++    static const DWORD locations[] = {CERT_SYSTEM_STORE_CURRENT_USER, CERT_SYSTEM_STORE_LOCAL_MACHINE};
++    unsigned int i, j, k;
++
++    for (i = 0; i < ARRAY_SIZE(locations); ++i)
++    {
++        HCERTSTORE disallowed;
++        BOOL blocked = FALSE;
++
++        if (!(disallowed = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0,
++            locations[i] | CERT_STORE_OPEN_EXISTING_FLAG | CERT_STORE_READONLY_FLAG, L"Disallowed")))
++            continue;
++        for (j = 0; !blocked && j < chain->cChain; ++j)
++            for (k = 0; !blocked && k < chain->rgpChain[j]->cElement; ++k)
++            {
++                PCCERT_CONTEXT cert = chain->rgpChain[j]->rgpElement[k]->pCertContext;
++                PCCERT_CONTEXT found = CertFindCertificateInStore(disallowed, X509_ASN_ENCODING, 0,
++                    CERT_FIND_EXISTING, cert, NULL);
++                if (found)
++                {
++                    blocked = TRUE;
++                    CertFreeCertificateContext(found);
++                }
++            }
++        CertCloseStore(disallowed, 0);
++        if (blocked) return TRUE;
++    }
++    return FALSE;
++}
++
++static BOOL check_timestamp_chain(const WINTRUST_DATA *trust, PCCERT_CONTEXT cert, HCERTSTORE store, FILETIME *time)
++{
++    CERT_CHAIN_PARA params = {sizeof(params)};
++    CERT_CHAIN_POLICY_PARA policy_params = {sizeof(policy_params)};
++    CERT_CHAIN_POLICY_STATUS policy = {sizeof(policy)};
++    PCCERT_CHAIN_CONTEXT chain = NULL;
++    char *purpose = (char *)szOID_PKIX_KP_TIMESTAMP_SIGNING;
++    BOOL valid;
++
++    params.RequestedUsage.dwType = USAGE_MATCH_TYPE_AND;
++    params.RequestedUsage.Usage.cUsageIdentifier = 1;
++    params.RequestedUsage.Usage.rgpszUsageIdentifier = &purpose;
++    valid = CertGetCertificateChain(NULL, cert, time, store, &params, p7x_chain_flags(trust), NULL, &chain) &&
++            !chain->TrustStatus.dwErrorStatus && !p7x_chain_disallowed(chain) &&
++            CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_BASE, chain, &policy_params, &policy) &&
++            !policy.dwError;
++    CertFreeCertificateChain(chain);
++    return valid;
++}
++
++static BOOL verify_timestamp(const CRYPT_PROVIDER_DATA *data, const CMSG_SIGNER_INFO *outer,
++                             const CRYPT_DATA_BLOB *value, FILETIME *time)
++{
++    CMSG_CTRL_VERIFY_SIGNATURE_EX_PARA verify = {sizeof(verify), 0, 0, CMSG_VERIFY_SIGNER_CERT, NULL};
++    CRYPT_DATA_BLOB ess, ess_v2, encoded = {0}, *payload = NULL;
++    PCCERT_CONTEXT cert = NULL;
++    HCERTSTORE store = NULL;
++    CERT_INFO *cert_info = NULL;
++    CMSG_SIGNER_INFO *signer = NULL;
++    HCRYPTMSG message;
++    DWORD count, size = sizeof(count);
++    BOOL valid = FALSE;
++
++    if (!(message = CryptMsgOpenToDecode(encoding, 0, 0, 0, NULL, NULL))) return FALSE;
++
++    if (!CryptMsgUpdate(message, value->pbData, value->cbData, TRUE) ||
++        !CryptMsgGetParam(message, CMSG_SIGNER_COUNT_PARAM, 0, &count, &size) || count != 1 ||
++        !msg_has_type(message, tst_info_oid) ||
++        !(signer = message_parameter(message, CMSG_SIGNER_INFO_PARAM, &size)) ||
++        !(encoded.pbData = message_parameter(message, CMSG_CONTENT_PARAM, &encoded.cbData)) ||
++        !(payload = decode(&encoded, X509_OCTET_STRING)) ||
++        !check_signed_content(signer, tst_info_oid, payload) ||
++        !(cert_info = message_parameter(message, CMSG_SIGNER_CERT_INFO_PARAM, &size)) ||
++        !(store = CertOpenStore(CERT_STORE_PROV_MSG, encoding, 0, 0, message)) ||
++        !(cert = CertGetSubjectCertificateFromStore(store, encoding, cert_info)))
++        goto done;
++
++    verify.pvSigner = (void *)cert;
++    if (!CryptMsgControl(message, 0, CMSG_CTRL_VERIFY_SIGNATURE_EX, &verify) ||
++        !certificate_usage(cert, szOID_PKIX_KP_TIMESTAMP_SIGNING, TRUE) ||
++        !get_attribute(&signer->AuthAttrs, ess_cert_oid, &ess) ||
++        !get_attribute(&signer->AuthAttrs, ess_cert_v2_oid, &ess_v2) ||
++        (!ess.cbData && !ess_v2.cbData) ||
++        (ess.cbData && !check_ess_certificate(&ess, cert, FALSE)) ||
++        (ess_v2.cbData && !check_ess_certificate(&ess_v2, cert, TRUE)) ||
++        !read_timestamp(payload, outer, time) ||
++        CompareFileTime(time, &data->sftSystemTime) > 0 ||
++        !check_timestamp_chain(data->pWintrustData, cert, store, time))
++        goto done;
++    valid = TRUE;
++
++done:
++    CertFreeCertificateContext(cert);
++    CertCloseStore(store, 0);
++    free(cert_info);
++    LocalFree(payload);
++    free(encoded.pbData);
++    free(signer);
++    CryptMsgClose(message);
++    return valid;
++}
++
++DWORD p7x_check_signer(CRYPT_PROVIDER_DATA *data, DWORD index, PCCERT_CONTEXT cert)
++{
++    CRYPT_PROVIDER_SGNR *signer = &data->pasSigners[index];
++    CRYPT_DATA_BLOB timestamp;
++    FILETIME time;
++
++    if (!check_authenticode_content(data->hMsg, signer->psSigner))
++        return TRUST_E_BAD_DIGEST;
++    if (!certificate_usage(cert, szOID_PKIX_KP_CODE_SIGNING, FALSE))
++        return CERT_E_WRONG_USAGE;
++    if (!get_attribute(&signer->psSigner->UnauthAttrs, rfc3161_oid, &timestamp))
++        return TRUST_E_TIME_STAMP;
++    if (timestamp.cbData)
++    {
++        if (!verify_timestamp(data, signer->psSigner, &timestamp, &time))
++            return TRUST_E_TIME_STAMP;
++        if (!(data->pWintrustData->dwProvFlags & WTD_LIFETIME_SIGNING_FLAG))
++            signer->sftVerifyAsOf = time;
++        TRACE("Verified RFC 3161 timestamp for Appx signer.\n");
++    }
++    return ERROR_SUCCESS;
++}
+diff --git a/dlls/wintrust/p7x.h b/dlls/wintrust/p7x.h
+new file mode 100644
+index 0000000..9076ab7
+--- /dev/null
++++ b/dlls/wintrust/p7x.h
+@@ -0,0 +1,14 @@
++/*
++ * Appx signature blob verification
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public License
++ * as published by the Free Software Foundation; either version 2.1
++ * of the License, or (at your option) any later version.
++ */
++
++BOOL p7x_is_blob(const CRYPT_PROVIDER_DATA *data);
++DWORD p7x_open_message(CRYPT_PROVIDER_DATA *data);
++DWORD p7x_check_signer(CRYPT_PROVIDER_DATA *data, DWORD index, PCCERT_CONTEXT cert);
++DWORD p7x_chain_flags(const WINTRUST_DATA *data);
++BOOL p7x_chain_disallowed(PCCERT_CHAIN_CONTEXT chain);
+diff --git a/dlls/wintrust/softpub.c b/dlls/wintrust/softpub.c
+index de4e7a2..125954e 100644
+--- a/dlls/wintrust/softpub.c
++++ b/dlls/wintrust/softpub.c
+@@ -27,6 +27,7 @@
+ #include "softpub.h"
+ #include "winnls.h"
+ #include "wine/debug.h"
++#include "p7x.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(wintrust);
+ 
+@@ -615,6 +616,15 @@ HRESULT WINAPI SoftpubLoadMessage(CRYPT_PROVIDER_DATA *data)
+     case WTD_CHOICE_CATALOG:
+         err = SOFTPUB_LoadCatalogMessage(data);
+         break;
++    case WTD_CHOICE_BLOB:
++        err = p7x_open_message(data);
++        if (!err) err = SOFTPUB_CreateStoreFromMessage(data);
++        if (!err) err = SOFTPUB_DecodeInnerContent(data);
++        if (!err && (strcmp(data->pPDSip->psIndirectData->Data.pszObjId, SPC_SIGINFO_OBJID) ||
++            data->pPDSip->psIndirectData->Digest.cbData < 4 ||
++            memcmp(data->pPDSip->psIndirectData->Digest.pbData, "APPX", 4)))
++            err = TRUST_E_SUBJECT_FORM_UNKNOWN;
++        break;
+     default:
+         FIXME("unimplemented for %ld\n", data->pWintrustData->dwUnionChoice);
+         err = ERROR_INVALID_PARAMETER;
+@@ -755,7 +765,7 @@ static DWORD WINTRUST_SaveSigner(CRYPT_PROVIDER_DATA *data, DWORD signerIdx)
+         CRYPT_PROVIDER_SGNR sgnr = { sizeof(sgnr), { 0 } };
+ 
+         sgnr.psSigner = signerInfo;
+-        sgnr.sftVerifyAsOf = WINTRUST_GetTimeFromSigner(data, signerInfo);
++        sgnr.sftVerifyAsOf = p7x_is_blob(data) ? data->sftSystemTime : WINTRUST_GetTimeFromSigner(data, signerInfo);
+         if (!data->psPfns->pfnAddSgnr2Chain(data, FALSE, signerIdx, &sgnr))
+             err = GetLastError();
+         else
+@@ -812,6 +822,15 @@ static DWORD WINTRUST_VerifySigner(CRYPT_PROVIDER_DATA *data, DWORD signerIdx)
+             if (!CryptMsgControl(data->hMsg, 0, CMSG_CTRL_VERIFY_SIGNATURE_EX,
+              &para))
+                 err = TRUST_E_CERT_SIGNATURE;
++            else if (p7x_is_blob(data))
++            {
++                err = p7x_check_signer(data, signerIdx, subject);
++                if (!err && !data->psPfns->pfnAddCert2Chain(data, signerIdx, FALSE, 0, subject))
++                {
++                    err = GetLastError();
++                    if (!err) err = TRUST_E_NO_SIGNER_CERT;
++                }
++            }
+             else
+             {
+                 data->psPfns->pfnAddCert2Chain(data, signerIdx, FALSE, 0,
+@@ -1097,6 +1116,8 @@ static void WINTRUST_CreateChainPolicyCreateInfo(
+         info->dwFlags = CERT_CHAIN_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT;
+     else
+         info->dwFlags = 0;
++    if (p7x_is_blob(data))
++        info->dwFlags |= p7x_chain_flags(data->pWintrustData);
+     info->pvReserved = NULL;
+ }
+ 
+@@ -1171,6 +1192,7 @@ static DWORD WINTRUST_CreateChainForSigner(CRYPT_PROVIDER_DATA *data,
+ HRESULT WINAPI WintrustCertificateTrust(CRYPT_PROVIDER_DATA *data)
+ {
+     DWORD err;
++    char *code_signing = (char *)szOID_PKIX_KP_CODE_SIGNING;
+ 
+     TRACE("(%p)\n", data);
+ 
+@@ -1180,9 +1202,15 @@ HRESULT WINAPI WintrustCertificateTrust(CRYPT_PROVIDER_DATA *data)
+     {
+         DWORD i;
+         WTD_GENERIC_CHAIN_POLICY_CREATE_INFO createInfo;
+-        CERT_CHAIN_PARA chainPara;
++        CERT_CHAIN_PARA chainPara = {0};
+ 
+         WINTRUST_CreateChainPolicyCreateInfo(data, &createInfo, &chainPara);
++        if (p7x_is_blob(data))
++        {
++            chainPara.RequestedUsage.dwType = USAGE_MATCH_TYPE_AND;
++            chainPara.RequestedUsage.Usage.cUsageIdentifier = 1;
++            chainPara.RequestedUsage.Usage.rgpszUsageIdentifier = &code_signing;
++        }
+         err = ERROR_SUCCESS;
+         for (i = 0; !err && i < data->csSigners; i++)
+             err = WINTRUST_CreateChainForSigner(data, i, &createInfo,
+@@ -1267,6 +1295,24 @@ HRESULT WINAPI SoftpubAuthenticode(CRYPT_PROVIDER_DATA *data)
+             BYTE hash[20];
+             DWORD size = sizeof(hash);
+ 
++            if (p7x_is_blob(data))
++            {
++                CERT_CHAIN_POLICY_PARA policyPara = { sizeof(policyPara) };
++                PCCERT_CHAIN_CONTEXT chain = data->pasSigners[i].pChainContext;
++
++                if (!chain)
++                    policyStatus.dwError = TRUST_E_SYSTEM_ERROR;
++                else if (p7x_chain_disallowed(chain))
++                    policyStatus.dwError = TRUST_E_SUBJECT_NOT_TRUSTED;
++                else if (!CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_AUTHENTICODE,
++                 chain, &policyPara, &policyStatus))
++                    policyStatus.dwError = TRUST_E_SYSTEM_ERROR;
++                else if (!policyStatus.dwError && chain->TrustStatus.dwErrorStatus)
++                    policyStatus.dwError = WINTRUST_TrustStatusToError(chain->TrustStatus.dwErrorStatus);
++                ret = !policyStatus.dwError;
++                continue;
++            }
++
+             /* First make sure cert isn't disallowed */
+             if ((ret = CertGetCertificateContextProperty(
+              data->pasSigners[i].pasCertChain[0].pCert,

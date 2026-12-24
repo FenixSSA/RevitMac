@@ -6,7 +6,8 @@
 
 int wmain(int argc, wchar_t **argv)
 {
-    BOOL verify_blob = argc == 3 && wcscmp(argv[1], L"--appx-signature") == 0;
+    BOOL odis_policy = argc == 3 && wcscmp(argv[1], L"--odis-p7x") == 0;
+    BOOL verify_blob = odis_policy || (argc == 3 && wcscmp(argv[1], L"--appx-signature") == 0);
     if (argc != 2 && !verify_blob)
         return 64;
 
@@ -46,6 +47,10 @@ int wmain(int argc, wchar_t **argv)
         blob.pbMemObject = payload;
         data.dwUnionChoice = WTD_CHOICE_BLOB;
         data.pBlob = &blob;
+        if (odis_policy) {
+            data.fdwRevocationChecks = WTD_REVOKE_NONE;
+            data.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_NONE;
+        }
     }
 
     LONG result = WinVerifyTrust((HWND)INVALID_HANDLE_VALUE, &action, &data);

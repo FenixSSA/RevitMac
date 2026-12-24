@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# -ne 2 ]]; then
-    printf 'Usage: %s staging|staging-ported|highball <extracted Autodesk media directory>\n' "$0" >&2
+    printf 'Usage: %s staging|staging-ported|staging-p7x|highball <extracted Autodesk media directory>\n' "$0" >&2
     exit 64
 fi
 

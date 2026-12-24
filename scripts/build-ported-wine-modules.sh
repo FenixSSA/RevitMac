@@ -1,14 +1,25 @@
 #!/bin/bash
 set -euo pipefail
 
-if [[ $# -ne 1 ]]; then
-    printf 'Usage: %s <LLVM-MinGW directory>\n' "$0" >&2
+if [[ $# -lt 1 || $# -gt 2 ]]; then
+    printf 'Usage: %s <LLVM-MinGW directory> [p7x]\n' "$0" >&2
     exit 64
 fi
 
 project="$(cd "$(dirname "$0")/.." && pwd -P)"
 mingw="$(cd "$1" && pwd -P)"
 build="$project/local/build-ported-wine"
+targets=(dlls/shdocvw/all dlls/riched20/all dlls/msftedit/all)
+p7x_patch=
+case "${2:-ported}" in
+    ported) ;;
+    p7x)
+        build="$project/local/build-p7x-wine"
+        p7x_patch="$project/patches/wine-11.23-wintrust-p7x.patch"
+        targets+=(dlls/wintrust/all)
+        ;;
+    *) printf 'Unknown Wine variant: %s\n' "$2" >&2; exit 64 ;;
+esac
 source="$build/source"
 objects="$build/objects"
 wine_commit=6a4bd25bb98dd0a840bef4a5ee8e8f4e07f3a987
@@ -52,6 +63,9 @@ else
     for patch in shell-url-parsing.patch riched20-tom.patch riched20-cell-top.patch; do
         git -C "$source" apply "$build/$patch"
     done
+    if [[ -n "$p7x_patch" ]]; then
+        git -C "$source" apply --intent-to-add "$p7x_patch"
+    fi
     source_digest > "$stamp"
 fi
 
@@ -70,5 +84,5 @@ if [[ ! -f Makefile ]]; then
         --without-gssapi --without-dbus --without-gettext --disable-winebth_sys
 fi
 arch -x86_64 /usr/bin/make -j"${REVITMAC_BUILD_JOBS:-6}" \
-    dlls/shdocvw/all dlls/riched20/all dlls/msftedit/all
+    "${targets[@]}"
 printf '%s\n' "$objects"

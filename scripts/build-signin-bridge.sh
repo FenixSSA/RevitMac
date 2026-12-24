@@ -4,8 +4,8 @@ set -euo pipefail
 project="$(cd "$(dirname "$0")/.." && pwd -P)"
 runtime="${1:-staging-ported}"
 case "$runtime" in
-    staging|staging-ported|highball|highball-dxmt) ;;
-    *) printf 'Usage: %s [staging|staging-ported|highball|highball-dxmt]\n' "$0" >&2; exit 64 ;;
+    staging|staging-ported|staging-p7x|highball|highball-dxmt) ;;
+    *) printf 'Usage: %s [staging|staging-ported|staging-p7x|highball|highball-dxmt]\n' "$0" >&2; exit 64 ;;
 esac
 
 app="$project/local/RevitMac Sign-In.app"

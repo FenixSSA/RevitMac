@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
-if [[ $# -ne 1 ]]; then
-    printf 'Usage: %s <Wine build directory>\n' "$0" >&2
+if [[ $# -lt 1 || $# -gt 2 ]]; then
+    printf 'Usage: %s <Wine build directory> [p7x]\n' "$0" >&2
     exit 64
 fi
 
@@ -11,6 +11,18 @@ build="$(cd "$1" && pwd -P)"
 runtimes="$project/local/runtimes"
 original="$runtimes/Wine Staging.app"
 ported="$runtimes/Wine Staging RevitMac.app"
+modules=(shdocvw riched20 msftedit)
+case "${2:-ported}" in
+    ported) ;;
+    p7x)
+        ported="$runtimes/Wine Staging RevitMac P7X.app"
+        modules+=(wintrust)
+        ;;
+    *)
+        printf 'Unknown Wine variant: %s\n' "$2" >&2
+        exit 64
+        ;;
+esac
 
 if [[ -e "$ported" ]]; then
     printf 'Move the existing experimental runtime before preparing another: %s\n' "$ported" >&2
@@ -24,7 +36,6 @@ if [[ "$version" != 'wine-11.23 (Staging)' ]]; then
     exit 69
 fi
 
-modules=(shdocvw riched20 msftedit)
 for architecture in i386 x86_64; do
     for module in "${modules[@]}"; do
         test -f "$build/dlls/$module/$architecture-windows/$module.dll"
@@ -33,7 +44,7 @@ done
 
 temporary="$(mktemp -d "$runtimes/ported-build.XXXXXX")"
 trap 'rm -rf -- "$temporary"' EXIT
-staged="$temporary/Wine Staging RevitMac.app"
+staged="$temporary/${ported##*/}"
 cp -cRp "$original" "$staged"
 for architecture in i386 x86_64; do
     for module in "${modules[@]}"; do
