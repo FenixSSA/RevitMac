@@ -34,7 +34,6 @@ export REVITMAC_NATIVE_HEADERS="$PWD/local/deps/ports-headers/opt/local/include"
 
 Перед полным Setup проверьте, что в префиксе доступен Wine Mono 11.3.0. Он нужен для отдельных действий установщика Revit, собранных под .NET Framework. В испытании использован официальный [MSI WineHQ](https://dl.winehq.org/wine/wine-mono/11.3.0/wine-mono-11.3.0-x86.msi) с SHA-256 `df2dfc1665c2511882e7cabd56eafd0c0a3d94e5a7e86f969277f6c189d418d3`. Состояние проверки полной установки записано в [журнале](results.md).
 
-
 ```bash
 WINEDLLOVERRIDES='mscoree,mshtml=d' ./scripts/wine-run.sh revitmac-native wineboot.exe -u
 ./scripts/wine-run.sh revitmac-native 'C:\windows\syswow64\cmd.exe' /d /c ver
@@ -59,3 +58,21 @@ media="$PWD/local/media/revit-2027"
 ```
 
 У работающей лицензирующей службы SCM показывает `STATE 4 RUNNING`. Проверка `AdskLicensingInstHelper.exe list` подтверждает доступность службы. Список продуктов заполняется после их регистрации установщиком. Флаг `--noupdate` оставляет ODIS из локального дистрибутива. [Проверка службы Autodesk](https://www.autodesk.com/support/technical/article/caas/sfdcarticles/sfdcarticles/How-to-check-the-status-of-Autodesk-Desktop-Licensing-Service.html), [команда автономной установки Autodesk](https://www.autodesk.com/support/technical/article/caas/sfdcarticles/sfdcarticles/How-to-install-Autodesk-Software-offline-using-the-New-Install-Experience.html)
+
+## Проверить чтение пакета ADIX
+
+После установки ODIS проба загружает его `msix.dll` и вызывает `IAppxFactory::CreatePackageReader` с полной валидацией. Передайте путь к пакету из распакованного официального дистрибутива. Для контрольного прогона замените `RCLERUS` на `RCLEENG`.
+
+```bash
+x86_64-w64-mingw32-clang -std=c11 -Wall -Wextra -Werror -municode \
+  probes/msix-reader.c -lole32 -o local/msix-reader.exe
+media="$PWD/local/media/revit-2027"
+package="$media/x64/RCLERUS/RCLERUS.adix"
+windows_package="Z:${package//\//\\}"
+setup='C:\Program Files\Autodesk\AdODIS\V1\Setup'
+WINEPATH="$setup;C:\Program Files\Autodesk\AdODIS\V1" \
+  ./scripts/wine-run.sh revitmac-native "$PWD/local/msix-reader.exe" \
+    "$setup\msix.dll" "$windows_package"
+```
+
+[Контракт `CreatePackageReader`](https://learn.microsoft.com/en-us/windows/win32/api/appxpackaging/nf-appxpackaging-iappxfactory-createpackagereader), [заголовок MSIX SDK](https://github.com/microsoft/msix-packaging/blob/master/src/inc/public/AppxPackaging.hpp)
