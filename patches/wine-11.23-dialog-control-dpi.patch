@@ -1,0 +1,33 @@
+diff --git a/dlls/user32/dialog.c b/dlls/user32/dialog.c
+index a54119f..6009e40 100644
+--- a/dlls/user32/dialog.c
++++ b/dlls/user32/dialog.c
+@@ -1968,3 +1968,15 @@ INT WINAPI DlgDirListComboBoxW( HWND hDlg, LPWSTR spec, INT idCBox,
+ {
+     return DIALOG_DlgDirListW( hDlg, spec, idCBox, idStatic, attrib, TRUE );
+ }
++
++
++/***********************************************************************
++ *           SetDialogControlDpiChangeBehavior (USER32.@)
++ */
++BOOL WINAPI SetDialogControlDpiChangeBehavior( HWND hwnd, DWORD mask, DWORD values )
++{
++    FIXME( "%p, %#lx, %#lx: per-monitor dialog control overrides are unavailable\n",
++           hwnd, mask, values );
++    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
++    return FALSE;
++}
+diff --git a/dlls/user32/user32.spec b/dlls/user32/user32.spec
+index 241b400..47f13f1 100644
+--- a/dlls/user32/user32.spec
++++ b/dlls/user32/user32.spec
+@@ -1033,7 +1033,7 @@
+ @ stdcall SetDebugErrorLevel(long)
+ @ stdcall SetDeskWallpaper(str)
+ # @ stub SetDesktopColorTransform
+-# @ stub SetDialogControlDpiChangeBehavior
++@ stdcall SetDialogControlDpiChangeBehavior(long long long)
+ # @ stub SetDialogDpiChangeBehavior
+ @ stdcall SetDisplayAutoRotationPreferences(long)
+ @ stdcall SetDisplayConfig(long ptr long ptr long)

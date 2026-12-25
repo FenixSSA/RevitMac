@@ -1,0 +1,27 @@
+diff --git a/server/window.c b/server/window.c
+index 086a77b..ae9b4d0 100644
+--- a/server/window.c
++++ b/server/window.c
+@@ -242,14 +242,20 @@ static bool has_clipchildren( const struct window *win )
+ /* get next window in Z-order list */
+ static inline struct window *get_next_window( struct window *win )
+ {
+-    struct list *ptr = list_next( &win->parent->children, &win->entry );
++    struct list *ptr;
++
++    if (!win->is_linked) return NULL;
++    ptr = list_next( &win->parent->children, &win->entry );
+     return ptr ? LIST_ENTRY( ptr, struct window, entry ) : NULL;
+ }
+
+ /* get previous window in Z-order list */
+ static inline struct window *get_prev_window( struct window *win )
+ {
+-    struct list *ptr = list_prev( &win->parent->children, &win->entry );
++    struct list *ptr;
++
++    if (!win->is_linked) return NULL;
++    ptr = list_prev( &win->parent->children, &win->entry );
+     return ptr ? LIST_ENTRY( ptr, struct window, entry ) : NULL;
+ }
+

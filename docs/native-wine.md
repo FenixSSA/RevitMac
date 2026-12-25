@@ -78,3 +78,35 @@ WINEPATH="$setup;C:\Program Files\Autodesk\AdODIS\V1" \
 ```
 
 [Контракт `CreatePackageReader`](https://learn.microsoft.com/en-us/windows/win32/api/appxpackaging/nf-appxpackaging-iappxfactory-createpackagereader), [заголовок MSIX SDK](https://github.com/microsoft/msix-packaging/blob/master/src/inc/public/AppxPackaging.hpp)
+
+## DXMT и проверка Direct2D
+
+Для диагностики Revit использована x86_64-сборка DXMT 0.81 из официального релиза. Архив `dxmt-v0.81.tar.gz` проверен по SHA-256 `476e59eccd974c3dc74510ea8a9d8d923684414ff1a67c3c76d919cc05eccbe3`. [Релиз DXMT 0.81](https://github.com/3Shain/dxmt/releases/tag/v0.81)
+
+Сборка `native` экспортирует из `winemac.so` таблицу `macdrv_functions` для DXMT 0.81. Драйвер создаёт поверхность окна Wine по запросу и освобождает её при закрытии окна. При обновлении ранее собранного движка нужны оба Unix-модуля из одной сборки, `winemac.so` и `win32u.so`. [Патч драйвера](../patches/wine-11.23-dxmt-window.patch), [контракт DXMT 0.81](https://github.com/3Shain/dxmt/blob/v0.81/src/winemetal/unix/winemetal_unix.c#L1655-L1738)
+
+В `wineserver` сборка `native` также применяет проверку принадлежности окна к Z-порядку перед переходом к соседям. Чтобы применить её к работающей бутылке, перезапустите её с новым сервером. [Патч перечисления окон](../patches/wine-11.23-window-z-order.patch), [WineHQ #60349](https://list.winehq.org/hyperkitty/list/wine-bugs%40list.winehq.org/thread/6YORUCVE3R4DX74I2KHJQI6FLK7K2SVT/)
+
+Вызов `SetDialogControlDpiChangeBehavior` при открытии 3D-окна получает штатный отказ `ERROR_CALL_NOT_IMPLEMENTED`. Переопределение DPI в Wine требует отдельной реализации. [Патч User32](../patches/wine-11.23-dialog-control-dpi.patch), [документация Win32](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setdialogcontroldpichangebehavior)
+
+Используйте отдельную копию локального движка Wine. В каталогах `lib/wine/x86_64-windows` и `lib/wine/i386-windows` разместите соответствующие `d3d10core.dll`, `d3d11.dll`, `dxgi.dll` и `winemetal.dll` из архива. Нативная `winemetal.so` из `x86_64-unix` помещается в `lib/wine/x86_64-unix`. В проверенном префиксе `winemetal.dll` также находится в `drive_c/windows/system32` для x86_64 и в `drive_c/windows/syswow64` для i386. Для текущей установленной бутылки достаточно сменить локальный движок и эти две DLL. Сохраните исходные файлы перед заменой.
+
+В проверке абсолютный путь к движку передан в `REVITMAC_NATIVE_WINE`, имя бутылки — в `REVITMAC_NATIVE_PREFIX`. `WINEDLLPATH` указывает на `lib/wine` этой сборки. Диагностическую пробу можно собрать и запустить тем же движком:
+
+```bash
+x86_64-w64-mingw32-clang++ -std=c++17 -Wall -Wextra -Werror -static \
+  probes/d2d-interop.cpp -o local/d2d-interop.exe -ld3d11 -ld2d1 -ldxgi -luuid
+./scripts/wine-run.sh revitmac-native "$PWD/local/d2d-interop.exe"
+```
+
+При успешной проверке `IDXGISurface`, `CreateBitmapFromDxgiSurface` и `EndDraw` возвращают `0x00000000`, а чтение центра текстуры даёт `BGRA 0,255,0,255`. [Результаты проверки](results.md#лента-и-совместимость-с-dxmt-081)
+
+Отдельная проба проверяет создание цепочки кадров и вывод в обычное и вложенное окно.
+
+```bash
+x86_64-w64-mingw32-clang++ -std=c++17 -Wall -Wextra -Werror -static \
+  probes/dxgi-present.cpp -o local/dxgi-present.exe -ld3d11 -ldxgi -luuid
+./scripts/wine-run.sh revitmac-native "$PWD/local/dxgi-present.exe"
+```
+
+Для обоих окон `CreateSwapChainForHwnd` и два вызова `Present` должны вернуть `0x00000000`.

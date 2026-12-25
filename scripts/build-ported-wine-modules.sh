@@ -13,6 +13,9 @@ targets=(dlls/shdocvw/all dlls/riched20/all dlls/msftedit/all)
 p7x_patch=
 native_patch=
 msxml_patch=
+dxmt_patch=
+window_order_patch=
+dialog_dpi_patch=
 case "${2:-ported}" in
     ported) ;;
     p7x)
@@ -25,6 +28,9 @@ case "${2:-ported}" in
         p7x_patch="$project/patches/wine-11.23-wintrust-p7x.patch"
         native_patch="$project/patches/wine-11.23-app-hives-and-scm.patch"
         msxml_patch="$project/patches/wine-11.23-msxml-utf8.patch"
+        dxmt_patch="$project/patches/wine-11.23-dxmt-window.patch"
+        window_order_patch="$project/patches/wine-11.23-window-z-order.patch"
+        dialog_dpi_patch="$project/patches/wine-11.23-dialog-control-dpi.patch"
         hivex_include="${REVITMAC_HIVEX_INCLUDE:?Set the directory containing hivex.h from hivex 1.3.26}"
         hivex_library="${REVITMAC_HIVEX_STATIC:?Set the absolute path to libhivex.a from hivex 1.3.26}"
         native_headers="${REVITMAC_NATIVE_HEADERS:?Set the include directory containing gnutls and freetype2}"
@@ -87,10 +93,12 @@ else
     source_digest > "$stamp"
 fi
 
-if [[ -n "$msxml_patch" ]] && ! git -C "$source" apply --reverse --check "$msxml_patch" 2>/dev/null; then
-    git -C "$source" apply "$msxml_patch"
-    source_digest > "$stamp"
-fi
+for patch in "$msxml_patch" "$dxmt_patch" "$window_order_patch" "$dialog_dpi_patch"; do
+    if [[ -n "$patch" ]] && ! git -C "$source" apply --reverse --check "$patch" 2>/dev/null; then
+        git -C "$source" apply "$patch"
+        source_digest > "$stamp"
+    fi
+done
 
 export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
 export CC="/usr/bin/clang -arch x86_64"

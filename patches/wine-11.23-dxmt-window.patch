@@ -1,0 +1,146 @@
+diff --git a/dlls/win32u/win32u_private.h b/dlls/win32u/win32u_private.h
+index d2ddf12..c4ba576 100644
+--- a/dlls/win32u/win32u_private.h
++++ b/dlls/win32u/win32u_private.h
+@@ -352,7 +352,6 @@ extern HWND get_client_surface_window( struct client_surface *surface );
+ extern void client_surface_update( struct client_surface *surface );
+ extern BOOL client_surface_set_color_space( struct client_surface *surface, VkColorSpaceKHR color_space );
+ extern BOOL client_surface_get_size( struct client_surface *surface, SIZE *virtual_size, SIZE *monitor_size );
+-extern void use_window_client_surface( struct client_surface *surface, BOOL use );
+ extern struct client_surface *get_unused_client_surface( HWND hwnd, int format, BOOL raw );
+ extern SIZE get_client_swapchain_size( HWND toplevel, HWND hwnd );
+ extern HICON get_window_icon_info( HWND hwnd, UINT type, HICON icon, ICONINFO *ret );
+diff --git a/dlls/winemac.drv/macdrv.h b/dlls/winemac.drv/macdrv.h
+index 1854d1c..917ce8a 100644
+--- a/dlls/winemac.drv/macdrv.h
++++ b/dlls/winemac.drv/macdrv.h
+@@ -234,6 +234,7 @@ extern void macdrv_ime_set_text(HWND hwnd, CFStringRef text, bool complete,
+     HWND                hwnd;                   /* hwnd that this private data belongs to */
+     WineWindow         *cocoa_window;
+     WineContentView    *client_view;
++    struct client_surface *dxmt_surface;
+     struct window_rects rects;                  /* window rects in monitor DPI, relative to parent client area */
+     HANDLE              drag_event;             /* event to signal that Cocoa-driven window dragging has ended */
+     unsigned int        on_screen : 1;          /* is window ordered in? (minimized or not) */
+diff --git a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
+index 1aeeea8..570c3a2 100644
+--- a/dlls/winemac.drv/window.c
++++ b/dlls/winemac.drv/window.c
+@@ -1160,19 +1160,92 @@ struct client_surface *macdrv_CreateClientSurface(HWND hwnd, int pixel_format, B
+ {
+     struct macdrv_client_surface *surface;
+
+-    surface = client_surface_create(&macdrv_client_surface_funcs, hwnd, pixel_format, raw);
++    if (!(surface = client_surface_create(&macdrv_client_surface_funcs, hwnd, pixel_format, raw)))
++        return NULL;
+     surface->cocoa_view = macdrv_create_view(cgrect_from_rect(surface->client.monitor_rect));
+     macdrv_set_view_hidden(surface->cocoa_view, TRUE);
++    macdrv_client_surface_update(&surface->client);
++    macdrv_client_surface_present(&surface->client, 0);
++
++    return &surface->client;
++}
++
++/* DXMT 0.81 reads the legacy client view at offset 24 in the window record. */
++struct dxmt_window_data
++{
++    HWND hwnd;
++    WineWindow *window;
++    WineContentView *legacy_view;
++    WineContentView *client_view;
++    struct macdrv_win_data *locked_data;
++};
++
++static struct dxmt_window_data *dxmt_get_window_data(HWND hwnd)
++{
++    static pthread_mutex_t surface_creation_lock = PTHREAD_MUTEX_INITIALIZER;
++    static _Thread_local struct dxmt_window_data result;
++    struct macdrv_win_data *data;
++    struct client_surface *surface = NULL;
++
++    pthread_mutex_lock(&surface_creation_lock);
++    data = get_win_data(hwnd);
++    if (data && !data->client_view && !data->dxmt_surface)
++    {
++        release_win_data(data);
++        surface = macdrv_CreateClientSurface(hwnd, 0, TRUE);
++        if (surface) use_window_client_surface(surface, TRUE);
++        data = get_win_data(hwnd);
++        if (data)
++        {
++            /* The window owns the surface until macdrv_DestroyWindow. */
++            data->dxmt_surface = surface;
++            surface = NULL;
++        }
++    }
++    pthread_mutex_unlock(&surface_creation_lock);
++    if (surface) client_surface_release(surface);
+
+-    if (surface)
++    /* DXMT dereferences the window record even when the HWND belongs to another process. */
++    result = (struct dxmt_window_data){.hwnd = hwnd, .locked_data = data};
++    if (data)
+     {
+-        macdrv_client_surface_update(&surface->client);
+-        macdrv_client_surface_present(&surface->client, 0);
++        result.window = data->cocoa_window;
++        result.legacy_view = result.client_view = data->client_view;
+     }
++    return &result;
++}
+
+-    return &surface->client;
++static void dxmt_release_window_data(struct dxmt_window_data *data)
++{
++    release_win_data(data->locked_data);
+ }
+
++/* Layout consumed by winemetal.so. Unused callback slots retain their positions. */
++__attribute__((visibility("default")))
++const struct
++{
++    void (*init_display_devices)(BOOL force);
++    struct dxmt_window_data *(*get_window_data)(HWND hwnd);
++    void (*release_window_data)(struct dxmt_window_data *data);
++    WineWindow *(*get_cocoa_window)(HWND hwnd, bool require_on_screen);
++    MTLDevice_id (*create_metal_device)(void);
++    void (*release_metal_device)(MTLDevice_id device);
++    WineMetalView *(*create_metal_view)(WineContentView *view, MTLDevice_id device);
++    CAMetalLayer *(*get_metal_layer)(WineMetalView *view);
++    void (*release_metal_view)(WineMetalView *view);
++    void (*on_main_thread)(void *block);
++} macdrv_functions =
++{
++    .get_window_data = dxmt_get_window_data,
++    .release_window_data = dxmt_release_window_data,
++    .get_cocoa_window = macdrv_get_cocoa_window,
++    .create_metal_device = macdrv_create_metal_device,
++    .release_metal_device = macdrv_release_metal_device,
++    .create_metal_view = macdrv_view_create_metal_view,
++    .get_metal_layer = macdrv_view_get_metal_layer,
++    .release_metal_view = macdrv_view_release_metal_view,
++};
++
+ bool macdrv_client_surface_acquire_metal_swapchain(struct macdrv_client_surface *surface)
+ {
+     HWND hwnd = surface->client.hwnd;
+@@ -1286,6 +1359,7 @@ void macdrv_DestroyWindow(HWND hwnd)
+
+     CFDictionaryRemoveValue(win_datas, hwnd);
+     release_win_data(data);
++    if (data->dxmt_surface) client_surface_release(data->dxmt_surface);
+     free(data);
+ }
+
+diff --git a/include/wine/gdi_driver.h b/include/wine/gdi_driver.h
+index efc43db..6f1e109 100644
+--- a/include/wine/gdi_driver.h
++++ b/include/wine/gdi_driver.h
+@@ -286,6 +286,7 @@ W32KAPI void *client_surface_create( const struct client_surface_funcs *funcs, H
+ W32KAPI void client_surface_add_ref( struct client_surface *surface );
+ W32KAPI void client_surface_release( struct client_surface *surface );
+ W32KAPI void client_surface_present( struct client_surface *surface );
++W32KAPI void use_window_client_surface( struct client_surface *surface, BOOL use );
+ W32KAPI void update_client_surfaces( HWND hwnd );
+ W32KAPI void detach_client_surfaces( HWND hwnd );
+

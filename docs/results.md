@@ -177,3 +177,27 @@ Autodesk Desktop Licensing Service был в состоянии `RUNNING`. Шт�
 После пересборки `dwrite.so` с той же библиотекой FreeType проба DirectWrite вернула маски кириллической «Л» для Tahoma, Arial, Microsoft Sans Serif и Artifakt Element. У Tahoma маска содержала 384 ненулевых значения, а контрольная строка WPF заняла 1238 пикселей текста вместо нуля. Сборка теперь включает оба Unix-модуля для растеризации шрифтов. [Проба DirectWrite](../probes/dwrite-glyph.cpp), [сборка Wine](native-wine.md)
 
 После исправления Revit подтвердил сохранённую пользовательскую лицензию и по журналу открыл официальный `Pacific Continental Residence Sample.rvt`. Активировался лист `A0.0 - Cover Sheet`. Сохранение образца не запускалось. На этапе отрисовки листа с DXMT 0.80 появились предупреждения `Unable to create D2D render target` и `Could not obtain ID2D1RenderTarget`. Активация 3D в этом прогоне не зафиксирована. [Открытие файлов Revit](https://help.autodesk.com/view/RVT/2027/ENU/?guid=GUID-E7EB9EDD-4167-4F64-9688-D7E7B7934806)
+
+### Лента и совместимость с DXMT 0.81
+
+Отображение подписей ленты подтверждено в самом Revit. Отдельная проба DXMT 0.80 воспроизвела отказ Direct2D. Запрос интерфейса `IDXGISurface` к текстуре Direct3D 11 вернул `0x80004002`. С той же сборкой Wine и DXMT 0.81 запрос прошёл, Direct2D нарисовал на текстуре контрольный цвет, чтение вернуло пиксель `BGRA(0, 255, 0, 255)`. В 0.81 включена поддержка DXGI-поверхностей, отсутствовавшая в 0.80. [Проба Direct2D](../probes/d2d-interop.cpp), [изменения DXMT](https://github.com/3Shain/dxmt/pull/222)
+
+При повторном открытии Pacific Continental Residence с DXMT 0.81 Revit снова активировал лист `A0.0 - Cover Sheet`. Предупреждение о создании поверхности Direct2D исчезло. В журнале осталась строка `Custom effect failed to load`. В этом запуске рабочий 3D-вид не подтверждён.
+
+При обычном запуске в той же бутылке Revit подтвердил лицензию, выполнил `ID_REVIT_MODEL_BROWSER_OPEN` и перешёл в обычный цикл обработки событий. Прежнего аварийного завершения на этой команде не было. Снимок экрана подтвердил, что клиентская область «Главной» остаётся серой. В этом запуске был загружен WebView2 103.0.1264.77. Причина пустого содержимого ещё требует проверки.
+
+### Вывод кадров DXMT и зависание Wine
+
+Проба с окном Direct3D 11 воспроизвела отказ создания Metal-представления. DXMT не находил функции оконного драйвера Wine. После экспорта `macdrv_functions` DXMT 0.81 создал цепочки кадров для обычного и вложенного окна. Два вызова `Present` в каждом окне вернули `S_OK`. [Проба DXGI](../probes/dxgi-present.cpp), [патч драйвера](../patches/wine-11.23-dxmt-window.patch)
+
+При открытии образца `wineserver` занял почти целое ядро и перестал отвечать на запросы окна. В стеке повторялись `get_window_list` и `get_next_window`. После проверки принадлежности окна к списку Z-порядка и перезапуска той же бутылки Revit подтвердил пользовательскую лицензию, отрисовал `A0.0 - Cover Sheet` и продолжил обрабатывать команды интерфейса. [Патч сервера](../patches/wine-11.23-window-z-order.patch), [WineHQ #60349](https://list.winehq.org/hyperkitty/list/wine-bugs%40list.winehq.org/thread/6YORUCVE3R4DX74I2KHJQI6FLK7K2SVT/)
+
+### 3D и панели в Pacific Continental Residence
+
+Штатный `Pacific Continental Residence Sample.rvt` открылся. `Document.ExportImage` создал PNG вида `{3D}` размером 1200×843. На кадре видны здания, рельеф и растительность. Экспорт выполнен из локальной копии образца без сохранения изменений в модель. [Событие DocumentOpened](https://help.autodesk.com/cloudhelp/2027/ENU/Revit-API-MainReference/files/html/b9415c2d-442e-f61d-aafa-de31cce7959b.htm)
+
+Первое переключение на `{3D}` оборвалось на вызове отсутствующей `SetDialogControlDpiChangeBehavior`. После замены аварийного выхода на штатный отказ User32 Revit вернул `ViewActivated: Succeeded`, выполнил `ZoomToFit` и зарегистрировал прокрутку. Геометрия на снимке активного 3D-вида отсутствует. Пользователь также наблюдал исчезновение содержимого титульного листа после работы с 3D. Отмена инструмента через Escape пока требует проверки. [Патч User32](../patches/wine-11.23-dialog-control-dpi.patch)
+
+Панель «Свойства» показала параметры листа, 3D-вида и выбранного элемента. Содержимое диспетчера проекта и панели Autodesk Assistant осталось пустым. При отдельной проверке «Главная» тоже открылась с серой областью. Autodesk описывает тот же симптом для диспетчера и домашней страницы при проблемах с WebView2. [Материал Autodesk](https://www.autodesk.com/support/technical/article/caas/sfdcarticles/sfdcarticles/The-project-browser-and-the-home-page-are-blank-in-Revit.html)
+
+Revit показывал `0`, `1` и `r` на кнопках окна, а крестики вкладок выглядели как `r`. Проба подтвердила отсутствие Marlett в исходной коллекции DirectWrite. В префикс добавлен `fonts/marlett.ttf` из Wine 11.23 с регистрацией `Marlett (TrueType)` в системном разделе шрифтов. Повторная проба DirectWrite обнаружила семейство. Отображение значков после перезапуска Revit ещё предстоит проверить. В открытом окне по-прежнему использовалась рамка Revit.
