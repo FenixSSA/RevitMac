@@ -1,0 +1,38 @@
+RevitMac
+Copyright 2026 FenixSSA and contributors
+
+Original RevitMac scripts, diagnostic programs, macOS components, and
+documentation are licensed under the Apache License, Version 2.0
+(see LICENSE), except where an applicable third-party licence or notice
+specifies otherwise. This grant covers only the original project material
+for which its contributors hold the necessary rights.
+
+Wine
+Copyright 1993–2026 the Wine project authors.
+The source patches in patches/ include Wine-derived material and are
+licensed under GNU Lesser General Public License version 2.1 or later.
+Original Wine copyright notices and terms remain in force.
+See LICENSES/LGPL-2.1-or-later.txt and LICENSES/Wine-NOTICE.txt.
+Upstream: https://www.winehq.org/
+Source: https://gitlab.winehq.org/wine/wine
+
+Wine Staging for macOS
+The research uses separately obtained Wine Staging 11.23 distributions:
+https://github.com/Gcenx/macOS_Wine_builds/releases/tag/11.23
+No runtime bundles or compiled Wine binaries are included in this repo.
+The source distribution and component licences apply to the runtime.
+
+DXMT
+The research references separately obtained DXMT, including version 0.81.
+DXMT switched from MIT to LGPL after version 0.80; see its upstream
+licence and release notes for the exact version and components.
+Source: https://github.com/3Shain/dxmt
+No compiled DXMT binaries or runtime bundle are included.
+
+Other third-party software
+Autodesk Revit, its installer, licensing and identity services, and
+Microsoft components are independently licensed and are not redistributed
+by RevitMac. Public links and diagnostic references do not grant rights
+to those products. Use an official distribution and a valid entitlement.
+All trademarks belong to their respective owners. RevitMac is unofficial,
+independent and not endorsed by Autodesk.

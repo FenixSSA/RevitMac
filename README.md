@@ -1,63 +1,70 @@
 # RevitMac
 
-Эксперимент по запуску Autodesk Revit на Apple Silicon через Wine. Цель первой сборки — Revit 2027 с учётной записью Autodesk, редактированием модели и рабочим окном 3D. Подключение к существующему Revit Server проверяется отдельно после локальной модели.
+**Experimental Autodesk Revit compatibility research for Apple Silicon Macs using Wine and DXMT.**
 
-- [Исследование и источники](docs/research.md)
-- [Перенос Wine на macOS и обработчик входа](docs/wine-port.md)
-- [Подписи ADIX и сборка Wine с поддержкой P7X](docs/p7x.md)
-- [Сборка Wine для ADIX и Autodesk Licensing](docs/native-wine.md)
-- [Windows PowerShell для действий установщика Revit](docs/powershell.md)
-- [Журнал проверок](docs/results.md)
-- [Этапы и критерии приёмки](docs/superpowers/plans/2026-12-24-revit-wine.md)
+RevitMac explores running the Windows edition of Autodesk Revit directly on macOS through an open-source compatibility layer, without a Windows virtual machine. This repository contains build and setup scripts, compatibility patches, small diagnostic programs, and reproducible research notes. It is an independent project, not a native port or an official Autodesk product.
 
-Скрипт `scripts/wine-run.sh` запускает команды Wine только в выделенных префиксах проекта. Установщики, префиксы, файлы сборки и локальные журналы хранятся в `local/`. Git игнорирует эту папку. Для лицензионной проверки требуется собственный аккаунт Autodesk с назначенным Revit. Доступ к Revit Server и рабочие модели предоставляются отдельно.
+> **Early research preview.** The public revision establishes a working startup, licensed sign-in, sample-model opening, and basic 3D rendering. Full interactive editing, performance, add-in compatibility, and production reliability are not established by this revision. Do not use this setup as your only copy of important project data.
 
-## Текущее состояние
+## What has been verified
 
-Revit 2027.0.4.412 установлен под Wine 11.23 на Apple Silicon с русскими библиотеками и запуском `/language RUS`. Подтверждён штатный вход Autodesk через браузер и сохранение пользовательской лицензии при повторном запуске. Подписи ленты восстановлены. Штатный образец Pacific Continental Residence открывается, титульный лист отрисовывается. Вид `{3D}` активируется и экспортируется в PNG с геометрией. В рабочем окне отрисовка модели пока нестабильна. «Главная» и диспетчер проекта открываются с пустым содержимым. [Журнал](docs/results.md)
+The published test environment used Apple Silicon, Wine Staging 11.23, DXMT 0.81, and Autodesk Revit 2027.0.4.412. These are observed results from that environment, not a guarantee for every Mac or Revit version.
 
-## Хроника прогресса: от первого запуска Wine до Revit 2027
+| Area | Publicly verified result |
+| --- | --- |
+| Startup and sign-in | Revit starts and the official Autodesk browser sign-in completes. The owner’s valid user licence is recognized after relaunch. |
+| Installer compatibility | Wine compatibility improvements were made for signed ADIX/MSIX packages, installer services, and Windows PowerShell components. Signature verification remains in effect. |
+| Display and text | DirectWrite, FreeType, DirectComposition, and DXMT tests address missing ribbon text and presentation failures. |
+| Sample model | Autodesk's Pacific Continental Residence sample opened; a sheet rendered, the 3D view activated, and a 1200 × 843 image was exported with geometry. |
+| Interface language | Russian UI, templates, and libraries from the official installer were tested. |
 
-**24–25 декабря 2026.** Между первым опубликованным коммитом (22:04 МСК) и коммитом с исправлением вывода 3D-окна (03:20 МСК) прошло около **5 часов 16 минут**. За это время — 16 коммитов, несколько отдельных Wine-префиксов, серия диагностических проб и собственные исправления Wine. Это не время всей разработки или замер производительности: это интервал по истории Git.
+Known limitations in the public baseline include unstable interactive drawing, incomplete WebView2 panels (Home and Project Browser), and incomplete acceptance tests for element creation, undo/save/reopen, and Revit Server. See the [verification log](docs/results.md) rather than treating this as a complete or supported production setup.
 
-1. **Исследование и запуск среды [`1b69b4a`](https://github.com/FenixSSA/RevitMac/commit/1b69b4aa2b9e3bb355ff16f9d8bae1b01976819b8241996268f6f21f2a0ffe76)** — Сравнили Highball и Gcenx Wine Staging 11.23 на Apple Silicon. В обоих изолированных префиксах заработал `cmd.exe`, сохранился реестр. Подтвердили базовую работоспособность среды без гостевой Windows.
-2. **.NET и аппаратный Direct3D [`8a9e26b`](https://github.com/FenixSSA/RevitMac/commit/8a9e26bd6fd108f22b46d88ba7151764bcc7f32531fa8294acd35787c2e342f7)** — Установили официальный .NET Desktop Runtime 10.0 x64. Штатные WineD3D-конфигурации не создавали D3D11, а Highball с DXMT создал устройство уровня 11.1 и подтвердил внеэкранный рендеринг с 8× MSAA — контрольный зелёный пиксель после resolve.
-3. **Официальный дистрибутив и служба лицензирования [`7a7ddf1`](https://github.com/FenixSSA/RevitMac/commit/7a7ddf1807bcaef9bace53dc468fb47913971d1e325b656189993a5e850a258b)** — Проверили подписи Autodesk, подготовили исходный установщик (основной архив 10 809 102 502 байта), ODIS и Identity Manager. Установщик лицензирования зарегистрировал службу, но SCM не мог её запустить. Отдельная диагностическая проба подтвердила доступность локального HTTP-сервера оригинальной службы при прямом запуске; это ещё не была проверка лицензии Revit.
-4. **Первый полный Setup и откат [`501a0c7`](https://github.com/FenixSSA/RevitMac/commit/501a0c7e4adae43b5acede3b0a52044dc545c54a8bdf8f524c29ce1075c2ed57)** — ODIS запустился после настройки путей зависимостей, но установка трёх ADIX/MSIX-компонентов завершилась 4005 / 0x8BAD0042 и откатилась. Локальная проверка показала: пакеты подписаны корректно, Wine не реализует используемый установщиком режим WinVerifyTrust для P7X.
-5. **Перенос компонентов Wine на macOS [`99d863a`](https://github.com/FenixSSA/RevitMac/commit/99d863a78197f4755e918d29d1d0b7cc24e1fb0f61f3aee35f8e1b2dbfb97759)** — Собрали исправления shell/RichEdit для Wine, проверили обработку URL и текстовых компонентов, добавили нативный мост возврата из браузера macOS в нужный Windows-префикс Autodesk. Синтетические URI проходили, но установка ещё зависела от P7X.
-6. **Настоящая проверка подписей ADIX [`6c954db`](https://github.com/FenixSSA/RevitMac/commit/6c954dbdc42bf2f86b2ebf420b05d1bcfe74321da24630cef794bf9a7cfc85af)** — Реализовали недостающую проверку P7X в Wine, не заменяя её безусловным успехом. Все **47 уникальных подписей** из официального комплекта прошли проверку на i686 и x86_64; повреждённая подпись отметки времени, неправильный заголовок и изменённое подписанное содержимое отклонены. ODIS прошёл предыдущий блокер и обнаружил новый — чтение двоичного реестра.
-7. **Двоичный реестр и Service Control Manager [`2e3b6d3`](https://github.com/FenixSSA/RevitMac/commit/2e3b6d3cbcf39e4b129548eaf696cd155d8ecc2cf6331c311f9b04ac2747aa01)** — Реализовали требуемый ODIS режим `RegLoadAppKeyW`, сравнили результат с независимым чтением hivex (RealDWG: 2825 ключей, 4247 значений). Исправили WoW64 и запуск SCM в сессии 0 с одним диспетчером. Оригинальная Autodesk Desktop Licensing Service перешла в `RUNNING`; ранее падавшие Material Library и Shared Components установились.
-8. **Основной пакет Revit и новый .NET-блокер [`3b6910f`](https://github.com/FenixSSA/RevitMac/commit/3b6910fa80cebd55e47bed993ee00407960cec81b6bfa46d4a6e67e631db1f8c)** — Установщик впервые добрался до Revit.exe и DesktopMFC.dll. Однако последующие действия настройки шаблонов и разрешений вызвали новый откат: требовались CLR и Windows PowerShell, а Mono не принял подпись нужной сборки. Наличие EXE во время установки ещё не означало завершённой установки.
-9. **Диагностика русской поставки [`9d860e7`](https://github.com/FenixSSA/RevitMac/commit/9d860e7f5735c3b8d8d20e6ab76584d8f51870d6ff4c4d3ecc2c598fc22ec5cc)** — Проверили все 15 языковых ADIX-пакетов оригинальным SDK Autodesk. 14 читались, один — русский RCLERUS — не открывался, хотя подпись и содержимое ZIP были корректными. После отката восстановили штатную службу лицензирования.
-10. **Исправление MSXML для UTF-8 [`58177ff`](https://github.com/FenixSSA/RevitMac/commit/58177ff9328347104f4fad65fd1a457dc477d0dab53e1728a70098737124da42)** — Нашли точную причину сбоя русского пакета: на границе фрагментов XML Wine повреждал многобайтовую кириллицу в имени шаблона. Перенесли соответствующее исправление WineHQ. Все 15 неизменённых языковых пакетов стали проходить полную проверку исходным MSIX SDK.
-11. **Microsoft CLR и PowerShell [`c13cf35`](https://github.com/FenixSSA/RevitMac/commit/c13cf356f32df7f888dac16fd062daeb026daa6e403692a764107f15d47edec9)** — Восстановили необходимые подписанные компоненты из официальных пакетов Microsoft. Microsoft CLR проверил strong name, изменённая копия DLL была отклонена; девять исходных сборок зарегистрированы штатно. Проба выполнила Windows PowerShell 5.1 и `Get-Acl` внутри Microsoft .NET Framework.
-12. **Полная установка Revit 2027 на русском [`42e0926`](https://github.com/FenixSSA/RevitMac/commit/42e092685b05acecba1ca1d6268376ebe2668d12f0b355b952f744ecbce849b0)** — ODIS завершил официальный Setup с кодом 0; Revit.exe и русские ресурсы остались после установки, обнаружены 96 семейных шаблонов. Служба лицензирования зарегистрировала продукт. Revit запустился с `/language RUS` до окна лицензирования. Следующий барьер — пустой WebView2.
-13. **Вход Autodesk с настоящей лицензией [`14ac433`](https://github.com/FenixSSA/RevitMac/commit/14ac433787d0f9e511c612933f427cda483148cfff07c7e376ada10661c5727e)** — Сравнили версии WebView2, проверили DirectComposition и DXMT, восстановили возврат браузерного входа в нужный префикс. Владелец вошёл через штатную страницу Autodesk; журнал зафиксировал `License mode: User`. Главное окно открылось, адаптер Apple M5 Pro обнаружен, Revit сообщил аппаратный DirectX 11.
-14. **Повторный запуск [`ebbc680`](https://github.com/FenixSSA/RevitMac/commit/ebbc680e707cdc8754df8f43cd8caad98d10a0e27afbcadeafb967988a7b3b4f)** — После восстановления обычных ассоциаций macOS Revit снова подтвердил ту же пользовательскую лицензию без повторного входа. Лента и несколько панелей были доступны, но открыть модель через браузер ещё мешало исключение CLR.
-15. **Исправление текста DirectWrite [`030f859`](https://github.com/FenixSSA/RevitMac/commit/030f859c78346b34b0d6486df69d1bb58241dac883c76e5b07af1f2659c33b4a)** — Установили, что WPF находил шрифты, но не рисовал глифы: natively собранный dwrite.so использовал заглушки FreeType. Пересобрали его с FreeType. Контрольная WPF-строка получила 1238 пикселей текста вместо нуля, подписи ленты восстановились; официальный Pacific Continental Residence открылся, активировался титульный лист.
-16. **DXMT, вывод кадров и 3D [`d7d40cc`](https://github.com/FenixSSA/RevitMac/commit/d7d40cc7e3e316e89d76001c6e28da308168ef614a35341d0ba309e5e976dd91)** — Переход на DXMT 0.81 устранил отказ Direct2D при получении DXGI-поверхности. Исправили мост к оконному драйверу Wine: обычное и вложенное окно прошли пробу Present. Устранили зависание wineserver при перечислении окон, добавили корректный отказ ещё не реализованного API DPI. Revit активировал `{3D}`, отработал ZoomToFit, экспортировал изображение модели 1200×843 с геометрией; появились параметры листа, вида и элемента в панели «Свойства».
+## Research milestones
 
-### Достигнутый рубеж
+| Milestone | Reference |
+| --- | --- |
+| Isolated Wine prefixes and a baseline macOS runtime | [Wine port and sign-in bridge](docs/wine-port.md) |
+| .NET, Direct3D 11, and installer probes | [Research](docs/research.md) |
+| ADIX signed-package support and verification | [P7X verification](docs/p7x.md) |
+| Native Wine build and services | [Wine implementation](docs/native-wine.md) |
+| Windows PowerShell installer compatibility | [PowerShell notes](docs/powershell.md) |
+| Official sign-in, ribbon text, and 3D rendering | [Verification log](docs/results.md) |
 
-- [x] Revit 2027.0.4.412 полностью установлен на Apple Silicon через собственную сборку Wine 11.23, без виртуальной Windows.
-- [x] Штатный вход Autodesk, регистрация продукта и повторный запуск с сохраняющейся пользовательской лицензией.
-- [x] Русский интерфейс, библиотеки и шаблоны из официального дистрибутива.
-- [x] Открытие штатной RVT-модели, отрисовка титульного листа, активация 3D-вида и экспорт изображения с реальной геометрией.
-- [x] На последующем снимке рабочего окна видна сама геометрия активного 3D-вида, в том числе при активной команде создания стены. Это подтверждает отображение в данном состоянии; факт создания стены или стабильной интерактивной работы пока не установлен.
+The original 16-commit development chronology is preserved in the [Russian research README](README.ru.md), with links to the commits and the limitations recorded at that time.
 
-### Что ещё предстоит
+## Reproduce the research
 
-- [ ] Стабильное интерактивное отображение 2D и 3D при переключении видов, панорамировании, вращении и масштабировании.
-- [ ] Полноценная работа Home, диспетчера проекта и остальных WebView2-панелей.
-- [ ] Создание, изменение и выбор элементов, отмена команд, Save As и повторное открытие тестовой копии с проверкой правок.
-- [ ] Воспроизводимый прогон на чистом префиксе, затем проверка Revit Server на тестовой центральной модели.
-- [ ] После стабилизации — интеграция с macOS (Retina, нативное оформление окна, трекпад), профиль производительности и удобный SwiftUI-установщик. Это направления дальнейшей разработки, не реализованные возможности.
+This is a source repository, not a ready-to-install application. Start with the [research notes](docs/research.md) and [acceptance plan](docs/superpowers/plans/2026-12-24-revit-wine.md) before running any scripts. The exact environment, prerequisites, and historical installation steps are in the [original instructions](README.ru.md#повторить-проверку) and the [verification log](docs/results.md).
 
-**Статус:** рабочий эксперимент, а не готовая к повседневной работе версия. Подтверждённые результаты и ошибки подробно описаны в [журнале испытаний](docs/results.md); ограничения и независимые пробы — в связанных технических заметках.
+Prerequisites include an Apple Silicon Mac, a supported macOS environment for the selected Wine runtime, the appropriate command-line build tools, the Wine runtime and its third-party dependencies, and a legally obtained Revit installer with a valid Autodesk entitlement. Additional prerequisites depend on the selected experiment.
 
-## Повторить проверку
+1. Obtain the appropriate runtime from the [Wine Staging for macOS releases](https://github.com/Gcenx/macOS_Wine_builds/releases/tag/11.23), using the documented local runtime directory or the `REVITMAC_STAGING_WINE` environment variable.
+2. Create a separate experimental Wine prefix: `./scripts/wine-run.sh staging wineboot.exe -i`.
+3. Obtain the installer directly from Autodesk via your eligible account and follow the documented installation and compatibility steps. Review the [installer notes](docs/native-wine.md) before starting any installation.
+4. Test with a disposable sample or copy; keep production files, central models, and existing Windows installations unchanged.
 
-1. Распаковать [Wine Staging 11.23 для macOS](https://github.com/Gcenx/macOS_Wine_builds/releases/tag/11.23) в `local/runtimes/`. Для другого расположения задать абсолютный путь к бинарнику в `REVITMAC_STAGING_WINE`. Для проверки встроенного Wine Highball выбрать `highball`.
-2. Создать префикс командой `./scripts/wine-run.sh staging wineboot.exe -i`. Выполнить проверку из журнала.
-3. Запустить `./scripts/fetch-revit-2027.sh` для загрузки двух частей установщика Autodesk. Основной архив занимает около 10,8 ГБ.
-4. Распаковать основной архив командой `7zz x local/downloads/RVT_2027_NA_win_db_002_002.7z -olocal/media/revit-2027`. Запустить проверенный этап загрузчика через `./scripts/install-revit-2027.sh staging local/media/revit-2027`. Статус установки Revit указан в журнале.
+The project's `local/` directory is intentionally excluded from version control. Place downloaded media, Wine prefixes, third-party runtimes, build outputs, credentials and private diagnostics outside versioned files, and do not submit them in issues or pull requests.
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| `scripts/` | Shell scripts for an isolated research environment and repeatable setup |
+| `patches/` | Source patches against specific Wine versions |
+| `probes/` | Small diagnostics for Windows APIs, graphics, and installer compatibility |
+| `macos/` | Native macOS components, including the browser sign-in bridge |
+| `docs/` | Technical research and historical verification records |
+| `local/` | Local-only media, runtimes, prefixes, builds, and diagnostics (ignored) |
+
+## Contributing
+
+Focused compatibility reports and small, reproducible patches are welcome. Include the Wine, DXMT, macOS and Revit versions, the observed and expected behavior, and a minimal reproduction. Share only sanitized logs and public or synthetic test data. Never include Autodesk credentials, access tokens, entitlement data, keys, proprietary binary files, or confidential project models.
+
+## Licensing and third-party software
+
+Original RevitMac code and documentation are provided under the [Apache License 2.0](LICENSE). Wine-derived patches in `patches/` remain under [LGPL-2.1-or-later](LICENSES/LGPL-2.1-or-later.txt). Existing third-party notices and applicable upstream terms take precedence for their respective material. See [NOTICE](NOTICE) for source and licence attribution.
+
+RevitMac does not contain or distribute Autodesk Revit, Autodesk proprietary components, Windows installation media, or activation material. Obtain Autodesk software lawfully from Autodesk and use a valid licence. The project does not bypass Autodesk activation or signature verification. Autodesk and Revit are trademarks of their respective owners; this repository is not affiliated with or endorsed by Autodesk.
+
+Wine and DXMT are independently developed projects. Their use, modification, and any redistribution remain subject to their applicable licences.
