@@ -63,6 +63,8 @@ Focused compatibility reports and small, reproducible patches are welcome. Inclu
 
 ## Licensing and third-party software
 
+Copyright © 2026 FenixSSA and contributors.
+
 Original RevitMac code and documentation are provided under the [Apache License 2.0](LICENSE). Wine-derived patches in `patches/` remain under [LGPL-2.1-or-later](LICENSES/LGPL-2.1-or-later.txt). Existing third-party notices and applicable upstream terms take precedence for their respective material. See [NOTICE](NOTICE) for source and licence attribution.
 
 RevitMac does not contain or distribute Autodesk Revit, Autodesk proprietary components, Windows installation media, or activation material. Obtain Autodesk software lawfully from Autodesk and use a valid licence. The project does not bypass Autodesk activation or signature verification. Autodesk and Revit are trademarks of their respective owners; this repository is not affiliated with or endorsed by Autodesk.
